@@ -42,16 +42,30 @@
     { "action": "shell", "resource": "pwd", "effect": "allow" },
     // bin/qai sync adds absolute-path allows for bin/qai list|doctor|scope show and the integrity gate.
 
-    // Publishing: never from an agent. Deny rules cannot be overridden by saved approvals.
+    // Publishing: git push is denied for every agent except delivery-agent, whose own rules (appended later) allow one
+    // feature-branch form after a prompt. Deny rules cannot be overridden by saved approvals.
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "shell", "resource": "git * push *", "effect": "deny" },
     { "action": "shell", "resource": "git remote *", "effect": "ask" },
     { "action": "shell", "resource": "git config *", "effect": "ask" },
     { "action": "shell", "resource": "gh *", "effect": "ask" },
+    // Merging and releasing: denied for every agent. Best-effort patterns for wrapped pushes follow.
+    { "action": "shell", "resource": "gh pr merge*", "effect": "deny" },
+    { "action": "shell", "resource": "gh * pr merge*", "effect": "deny" },
+    { "action": "shell", "resource": "gh release*", "effect": "deny" },
+    { "action": "shell", "resource": "env *git*push*", "effect": "deny" },
+    { "action": "shell", "resource": "*/git *push*", "effect": "deny" },
+    { "action": "shell", "resource": "sh -c *push*", "effect": "deny" },
+    { "action": "shell", "resource": "bash -c *push*", "effect": "deny" },
 
     // External systems (MCP).
     { "action": "github_*", "resource": "*", "effect": "ask" },
-    { "action": "atlassian_*", "resource": "*", "effect": "ask" }
+    { "action": "atlassian_*", "resource": "*", "effect": "ask" },
+    // GitHub writes that would bypass the git rules above or merge: denied for every agent.
+    { "action": "github_merge_pull_request", "resource": "*", "effect": "deny" },
+    { "action": "github_push_files", "resource": "*", "effect": "deny" },
+    { "action": "github_create_or_update_file", "resource": "*", "effect": "deny" },
+    { "action": "github_delete_file", "resource": "*", "effect": "deny" }
   ],
 
   // System prompts load the agent definitions in .agentic/agents/.
