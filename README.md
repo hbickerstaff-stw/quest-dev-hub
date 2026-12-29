@@ -55,7 +55,13 @@ pipx install semgrep          # or: python3 -m pip install --user semgrep
 semgrep --version
 ```
 
-Run it with `--metrics=off` to turn off anonymous usage metrics. `--config auto` downloads rules from the Semgrep registry; your code is not uploaded.
+Run it with `--metrics=off` to turn off anonymous usage metrics, and name rule sets explicitly, because `--config auto` refuses to run when metrics are off. Rules are downloaded from the Semgrep registry; your code is not uploaded. For example:
+
+```bash
+semgrep scan --metrics=off --config p/python --config p/security-audit --config p/secrets <path>
+```
+
+Semgrep skips files without an extension, such as `bin/qai`. To scan it, copy it to a temporary `qai.py` first.
 
 ### Scanners and Aikido
 
