@@ -17,7 +17,7 @@ Specs live in a separate repository, `quest-ai-speckit`, which this one uses as 
    ```bash
    bin/qai init --scan ~/code
    ```
-   Use `--scan` once per folder that holds checkouts, and `--speckit <path>` if `quest-ai-speckit` isn't found.
+   Use `--scan` once per folder that holds checkouts, and `--speckit <path>` if `quest-ai-speckit` isn't found. Add `--workspace <path>` if you also work on the React apps in `quest-questdiy-workspace` (optional).
 3. To use the `security-reviewer` agent, install Trivy and Semgrep (see [Requirements](#requirements)).
 4. Start OpenCode here (`opencode`) and run `/setup` for a guided version of the above, optional timesheet setup and a health check.
 

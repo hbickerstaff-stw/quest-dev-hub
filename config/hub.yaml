@@ -5,6 +5,11 @@ speckit:
   repos:
     - hbickerstaff-stw/quest-ai-speckit
     - hbickerstaff-stw/ai-speckit-orchestrator
+# GitHub owner/repo slugs that identify the React workspace repository. It is a reference (conventions, shared/ package, skills), not a catalog service.
+workspace:
+  alias: quest-questdiy-workspace
+  repos:
+    - Stagwell-Marketing-Cloud/quest-questdiy-workspace
 # Directories qai init scans when no --scan is given. Each engineer can pass their own.
 scan_defaults:
   - ~/code
