@@ -6,18 +6,18 @@ A feature usually touches a few Quest services out of many. You record which one
 
 | What | Where | Committed? |
 | --- | --- | --- |
-| Service catalog | `quest-ai-orchestrator/catalog/services/<name>.yaml` | Yes |
-| Service groups | `quest-ai-orchestrator/catalog/groups/<name>.yaml` | Yes |
+| Service catalog | `quest-dev-hub/catalog/services/<name>.yaml` | Yes |
+| Service groups | `quest-dev-hub/catalog/groups/<name>.yaml` | Yes |
 | Spec, plan, tasks, checklists | `quest-ai-speckit/specs/<feature>/` | Yes |
 | Feature scope | `quest-ai-speckit/specs/<feature>/scope.yaml` | Yes |
-| Your checkout paths | `quest-ai-orchestrator/local/workspace.yaml` | No |
-| Generated scope instructions | `quest-ai-orchestrator/local/scopes/<feature>/` | No |
+| Your checkout paths | `quest-dev-hub/local/workspace.yaml` | No |
+| Generated scope instructions | `quest-dev-hub/local/scopes/<feature>/` | No |
 
 The catalog never holds local paths. Each catalog entry has a GitHub `repo:` slug (or, for a SPA with Vue and React versions, one per version under `implementations:`), which `bin/qai init` matches against your checkouts' git remotes, so your folder layout doesn't matter.
 
 ```mermaid
 flowchart LR
-    subgraph Orch["quest-ai-orchestrator"]
+    subgraph Orch["quest-dev-hub"]
         C["catalog/"]
         Q["bin/qai"]
         L["local/ (yours)"]
@@ -33,7 +33,7 @@ flowchart LR
 
 ## One-time setup
 
-From the `quest-ai-orchestrator` root:
+From the `quest-dev-hub` root:
 
 ```bash
 bin/qai init --scan ~/code

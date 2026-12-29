@@ -1,4 +1,4 @@
-# quest-ai-orchestrator
+# quest-dev-hub
 
 The starting point for AI-assisted work across the Quest services. Start OpenCode from this repository's root.
 

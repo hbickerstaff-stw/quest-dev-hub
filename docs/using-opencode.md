@@ -1,4 +1,4 @@
-# Using OpenCode with quest-ai-orchestrator
+# Using OpenCode with quest-dev-hub
 
 Start OpenCode from the **root** of this repository. Relative skill paths resolve from the working directory, so starting from a subdirectory silently drops the team skills.
 

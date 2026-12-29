@@ -1,6 +1,6 @@
 # OpenCode source
 
-Run from the quest-ai-orchestrator root:
+Run from the quest-dev-hub root:
 
 ```bash
 .opencode/skills/activity-sources/scripts/oc-activity.sh SINCE UNTIL
@@ -8,7 +8,7 @@ Run from the quest-ai-orchestrator root:
 
 It reads root sessions from the local OpenCode service with `opencode api get`. The script itself limits what you receive:
 
-- Only sessions whose directory is quest-ai-orchestrator, `quest-ai-speckit` or a repository registered in `local/workspace.yaml` (including React checkouts under `react_paths`, which appear as `<name>-react`). Sessions in any other directory are excluded before their messages are fetched; a count of excluded sessions goes to stderr.
+- Only sessions whose directory is quest-dev-hub, `quest-ai-speckit` or a repository registered in `local/workspace.yaml` (including React checkouts under `react_paths`, which appear as `<name>-react`). Sessions in any other directory are excluded before their messages are fetched; a count of excluded sessions goes to stderr.
 - Timesheet runs (agent `activity`) are already dropped.
 - No absolute paths, and never message content.
 - Titles are sanitised (emails, URLs, UUIDs and long numbers redacted, truncated to 60 characters), or empty when the profile says `OpenCode titles: off`.

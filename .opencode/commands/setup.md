@@ -1,5 +1,5 @@
 ---
-description: Onboard to quest-ai-orchestrator: map your checkouts, optionally set up timesheets, check your setup. Usage /setup [projects|timesheets|doctor]
+description: Onboard to quest-dev-hub: map your checkouts, optionally set up timesheets, check your setup. Usage /setup [projects|timesheets|doctor]
 agent: setup
 subagent: false
 ---

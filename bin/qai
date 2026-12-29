@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qai: workspace tool for quest-ai-orchestrator.
+"""qai: workspace tool for quest-dev-hub.
 
 Standard library only. Committed, shared data:
     catalog/services/<name>.yaml   one file per service (no local paths)
@@ -474,7 +474,7 @@ def run_sync(_args=None) -> int:
         + json.dumps(config, indent=2) + "\n",
         encoding="utf-8",
     )
-    folders = [{"name": "quest-ai-orchestrator", "path": str(HUB)}]
+    folders = [{"name": "quest-dev-hub", "path": str(HUB)}]
     folders += [{"name": alias, "path": ref["path"]} for alias, ref in config["references"].items()]
     GENERATED_CODE_WORKSPACE.parent.mkdir(parents=True, exist_ok=True)
     GENERATED_CODE_WORKSPACE.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
@@ -1095,7 +1095,7 @@ def run_scope_generate(args) -> int:
              f"- Use the branch name `feature/{args.feature}` in every in-scope service.", "",
              "## Report", "", "```text", render_report(resolved), "```"]
     (out / "scope.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    folders = [{"name": "quest-ai-orchestrator", "path": str(HUB)}]
+    folders = [{"name": "quest-dev-hub", "path": str(HUB)}]
     speckit = load_workspace().get("speckit")
     if speckit:
         folders.append({"name": speckit_alias(), "path": speckit})

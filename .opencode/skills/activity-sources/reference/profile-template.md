@@ -1,7 +1,7 @@
 # Activity profile
 
 Used by the `activity` agents and the `activity-sources` skill. Personal: keep it out of git repositories and `chmod 600` it.
-Values not set here come from `config/timesheet-defaults.yaml` in quest-ai-orchestrator.
+Values not set here come from `config/timesheet-defaults.yaml` in quest-dev-hub.
 
 ## Identity
 
@@ -21,7 +21,7 @@ Values not set here come from `config/timesheet-defaults.yaml` in quest-ai-orche
 ## Sources
 
 - Git: the repositories registered with `bin/qai` (`local/workspace.yaml`)
-- OpenCode: sessions in quest-ai-orchestrator and registered repositories only
+- OpenCode: sessions in quest-dev-hub and registered repositories only
 - OpenCode titles: sanitised   (or: off, to send ticket keys only)
 - Jira: the project above
 - Confluence: all spaces

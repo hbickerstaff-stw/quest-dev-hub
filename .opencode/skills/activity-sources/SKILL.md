@@ -14,7 +14,7 @@ Build a timesheet **draft** from evidence. Nothing is ever written to Jira, Conf
 - Settings below are named after the defaults file (for example `admin.epic`). Use the profile's value when it sets one, otherwise the default. State the effective values in Assumptions.
 - Evidence format: `reference/evidence-schema.md`.
 - Source guides: `reference/git.md`, `reference/jira.md`, `reference/confluence.md`, `reference/opencode.md`.
-- Scripts: `scripts/git-activity.sh` and `scripts/oc-activity.sh`. Each takes exactly two arguments, `SINCE UNTIL`. Run them from the quest-ai-orchestrator root, for example `.opencode/skills/activity-sources/scripts/git-activity.sh 2026-12-14 2026-12-18`.
+- Scripts: `scripts/git-activity.sh` and `scripts/oc-activity.sh`. Each takes exactly two arguments, `SINCE UNTIL`. Run them from the quest-dev-hub root, for example `.opencode/skills/activity-sources/scripts/git-activity.sh 2026-12-14 2026-12-18`.
 
 ## Period
 
@@ -68,7 +68,7 @@ The result is an estimate from activity timestamps, not tracked time. Thinking, 
 
 ## Data handling
 
-- **Collected:** the user's own commits and local reflog in registered repositories, their own Jira actions, their own Confluence page versions, and OpenCode session metadata for sessions in quest-ai-orchestrator or registered repositories only (timestamps, repository alias, ticket keys, and sanitised titles unless titles are off; no paths, no message content).
+- **Collected:** the user's own commits and local reflog in registered repositories, their own Jira actions, their own Confluence page versions, and OpenCode session metadata for sessions in quest-dev-hub or registered repositories only (timestamps, repository alias, ticket keys, and sanitised titles unless titles are off; no paths, no message content).
 - **Where it goes:** evidence and output are sent to the configured model provider, under the team's provider agreement, and stored on local disk in the OpenCode transcripts of the timesheet session and its three collector child sessions. Large tool outputs may also be saved by OpenCode in its managed storage. No report files are written.
 - **Other people's data:** filter to the user's own activity as early as possible. Discard other people's comments, page versions, worklogs and names; never quote, summarise or name colleagues. Don't include file contents, diffs, secrets or customer data.
 - **Retention:** once the hours are copied, delete the timesheet session and its child sessions from `/sessions`; check the child sessions are gone too. Each run re-sends the period's metadata, so don't keep old timesheet sessions. Never share these sessions.

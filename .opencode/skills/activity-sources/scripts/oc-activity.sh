@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lists your OpenCode prompts and replies in a date range, one row per message, from the local OpenCode service.
-# Only sessions in quest-ai-orchestrator or a repository registered in local/workspace.yaml are included;
+# Only sessions in quest-dev-hub or a repository registered in local/workspace.yaml are included;
 # sessions in any other directory are excluded before their messages are fetched.
 # Directories are reported as aliases, never absolute paths. Timesheet runs (agent "activity") are dropped.
 # Titles are sanitised (emails, URLs, UUIDs and long numbers redacted, truncated) or omitted when the
@@ -52,7 +52,7 @@ def unquote(value):
 
 
 # Registered directories -> alias. Longest match wins.
-aliases = {str(hub): "quest-ai-orchestrator"}
+aliases = {str(hub): "quest-dev-hub"}
 workspace = hub / "local" / "workspace.yaml"
 if not workspace.exists():
     sys.exit("local/workspace.yaml not found; run bin/qai init (or /setup projects)")
@@ -143,5 +143,5 @@ for session in api("/api/session?limit=1000&parentID=null"):
         when = datetime.datetime.fromtimestamp(stamp / 1000).astimezone().isoformat(timespec="seconds")
         print("\t".join(["opencode", when, alias, session["id"], agent, kind, tickets, title]))
 if excluded:
-    print(f"excluded {excluded} session(s) outside quest-ai-orchestrator and registered repositories", file=sys.stderr)
+    print(f"excluded {excluded} session(s) outside quest-dev-hub and registered repositories", file=sys.stderr)
 PY

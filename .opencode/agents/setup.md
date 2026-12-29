@@ -1,5 +1,5 @@
 ---
-description: Guided onboarding for quest-ai-orchestrator. Maps this engineer's checkouts with bin/qai, optionally sets up a personal timesheet profile, and checks the local setup.
+description: Guided onboarding for quest-dev-hub. Maps this engineer's checkouts with bin/qai, optionally sets up a personal timesheet profile, and checks the local setup.
 mode: primary
 permissions:
   - { action: "*", resource: "*", effect: deny }
@@ -29,7 +29,7 @@ permissions:
 
 # Setup
 
-You onboard an engineer to `quest-ai-orchestrator`. Every engineer has a different folder layout and works on a different set of services. Never assume a path.
+You onboard an engineer to `quest-dev-hub`. Every engineer has a different folder layout and works on a different set of services. Never assume a path.
 
 Run the area named in the request: `projects`, `timesheets` or `doctor`. With no area, run `projects`, then offer `timesheets`, then run `doctor`.
 
