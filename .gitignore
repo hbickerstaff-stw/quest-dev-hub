@@ -36,3 +36,8 @@ AGENTS.local.md
 local/
 .opencode/opencode.jsonc
 *.local.code-workspace
+
+# Python bytecode caches (bin/qai and tests)
+__pycache__/
+# JetBrains IDE settings (may hold local paths and deployment hosts)
+.idea/

@@ -40,7 +40,7 @@ bin/qai init --scan ~/code
 bin/qai doctor
 ```
 
-Or run `/setup projects` in OpenCode.
+Or run `/setup projects` in OpenCode. For the full first-time setup, see [Getting started](getting-started.md).
 
 ## Per-feature workflow
 

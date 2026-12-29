@@ -32,15 +32,16 @@
     { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
     { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "git show *", "effect": "allow" },
-        { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
-        { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
-        { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
+    { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
+    { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
+    { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
     { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
     { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
     { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
     { "action": "shell", "resource": "ls *", "effect": "allow" },
     { "action": "shell", "resource": "pwd", "effect": "allow" },
-    // bin/qai sync adds absolute-path allows for bin/qai list|doctor|scope show and the integrity gate.
+    // bin/qai sync adds absolute-path allows for bin/qai list|doctor|status (each also with --json), scope show and the integrity gate.
+    // doctor --online and status --fetch use the network and are not included.
 
     // Publishing: git push is denied for every agent except delivery-agent, whose own rules (appended later) allow one
     // feature-branch form after a prompt. Deny rules cannot be overridden by saved approvals.
@@ -283,6 +284,35 @@
         { "action": "atlassian_confluence_get_page", "resource": "*", "effect": "allow" },
         { "action": "atlassian_confluence_search", "resource": "*", "effect": "allow" },
         { "action": "atlassian_jira_add_comment", "resource": "*", "effect": "deny" }
+      ]
+    },
+
+    // Prompt, description and mode come from .opencode/agents/setup.md; the rules live here so the absolute-path
+    // bin/qai rules that bin/qai sync generates are appended after this deny-all. Relative bin/qai rules are not
+    // used: they would also match a same-named script inside a service checkout.
+    "setup": {
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "question", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        // bin/qai sync appends absolute-path rules: allows for list, doctor, sync and status (with --json, --online
+        // and --fetch forms), and asks for init, set-path and remove, because registering a path widens access for
+        // other agents. add-service and scope change committed files; the engineer runs those.
+        // Only the author email for the timesheet profile; other keys (e.g. remote URLs, tokens) could leak credentials.
+        { "action": "shell", "resource": "git config --get user.email", "effect": "allow" },
+        { "action": "shell", "resource": "git config --global --get user.email", "effect": "allow" },
+        { "action": "shell", "resource": "command -v *", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/.config/opencode/activity/*", "effect": "allow" },
+        { "action": "edit", "resource": "~/.config/opencode/activity/profile.md", "effect": "allow" },
+        { "action": "execute", "resource": "*", "effect": "deny" },
+        // Code Mode off: MCP tools are listed directly and only these read tools are allowed.
+        { "action": "atlassian_jira_get_user_profile", "resource": "*", "effect": "allow" },
+        { "action": "github_get_me", "resource": "*", "effect": "allow" }
       ]
     }
   }

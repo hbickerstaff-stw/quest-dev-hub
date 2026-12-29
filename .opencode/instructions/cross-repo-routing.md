@@ -38,11 +38,11 @@ Engineers have different folder layouts and only some services checked out. Neve
 
 ## Integrity gate
 
-Run `python <this repository's absolute path>/.agentic/bin/verify-definitions.py`, as `AGENTS.md` requires. Use absolute paths for it and for `bin/qai list`, `bin/qai doctor` and `bin/qai scope show`: only those absolute forms run without a prompt, so a same-named script inside a service repository never runs unasked. If `python` is not available (exit code 127), run `python3 .agentic/bin/verify-definitions.py` instead and tell the user that `python` is missing. Only a non-zero exit from the script itself means stop.
+Run `python <this repository's absolute path>/.agentic/bin/verify-definitions.py`, as `AGENTS.md` requires. Use absolute paths for it and for `bin/qai list`, `bin/qai doctor`, `bin/qai status` (each also with `--json`) and `bin/qai scope show`: only those absolute forms run without a prompt (`bin/qai doctor --online` and `bin/qai status --fetch` use the network: only the `setup` agent runs them without a prompt, other agents are prompted, and the read-only reviewer agents are denied `bin/qai` entirely), so a same-named script inside a service repository never runs unasked. If `python` is not available (exit code 127), run `python3 <this repository's absolute path>/.agentic/bin/verify-definitions.py` instead and tell the user that `python` is missing. Only a non-zero exit from the script itself means stop.
 
 ## Tools and commands
 
-- `bin/qai list | doctor | init | sync | set-path | remove | add-service | scope init/show/generate`: see `bin/qai --help`.
+- `bin/qai list | doctor | status | init | sync | set-path | remove | add-service | scope init/show/generate`: see `bin/qai --help`.
 - `/scope <change>`: identify affected services and draft `scope.yaml` in `quest-ai-speckit`.
 - `/impact <service> [focus]`: walk dependencies and contracts for a service.
 - `/review-service <service> [focus]`: run the `code-reviewer` subagent on that service's uncommitted changes.

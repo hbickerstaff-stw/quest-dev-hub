@@ -12,14 +12,11 @@ Specs live in a separate repository, `quest-ai-speckit`, which this one uses as 
 
 ## Getting started
 
-1. Clone this repository and `quest-ai-speckit`, plus the service repositories you work on, anywhere you like.
-2. From this repository's root, run:
-   ```bash
-   bin/qai init --scan ~/code
-   ```
-   Use `--scan` once per folder that holds checkouts, and `--speckit <path>` if `quest-ai-speckit` isn't found. Add `--workspace <path>` if you also work on the React apps in `quest-questdiy-workspace` (optional).
-3. To use the `security-reviewer` agent, install Trivy and Semgrep (see [Requirements](#requirements)).
-4. Start OpenCode here (`opencode`) and run `/setup` for a guided version of the above, optional timesheet setup and a health check.
+1. Clone this repository, `quest-ai-speckit` and your service repositories, then run `bin/qai init --scan ~/code`.
+2. Connect the GitHub and Atlassian MCP servers, then check with `bin/qai doctor --online`. If you will use `/deliver`, also install `gh` and run `gh auth login`.
+3. Start `opencode` in this repository's root and run `/setup`.
+
+The full, step-by-step path is in [Getting started](docs/getting-started.md).
 
 ## Requirements
 
@@ -27,12 +24,13 @@ Specs live in a separate repository, `quest-ai-speckit`, which this one uses as 
 | --- | --- | --- |
 | `git`, `python3` | Yes | `bin/qai` and the timesheet scripts (standard library only, nothing to install) |
 | [OpenCode](https://opencode.ai) | Yes | Agents, skills and commands |
+| [GitHub CLI](https://cli.github.com) (`gh`) | Optional; needed for `/deliver` | `/deliver` opens draft pull requests with it; sign in with `gh auth login`. Without it, `bin/qai doctor` prints a warning |
 | [Trivy](https://trivy.dev) | Required to use `security-reviewer` | Secret, misconfiguration and dependency scanning |
 | [Semgrep](https://semgrep.dev) | Required to use `security-reviewer` | Static analysis of source code |
 
 Install both scanners before using the `security-reviewer` agent (directly, or through `orchestration-expert`, which delegates security reviews to it). Without them it can only do a manual review, and it will report that scanners were not run. The agent asks before each scan, and results are only printed in the session.
 
-Everything else in this repository works without the scanners.
+Everything else in this repository works without the scanners. If they are missing, `bin/qai doctor` prints a warning, not a problem.
 
 ### Installing the scanners (no sudo)
 
@@ -69,5 +67,9 @@ Aikido remains the scanner of record for deployed service code. Use the local sc
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md)
+- [Connecting GitHub, Atlassian and your repositories](docs/connecting-services.md)
 - [Using OpenCode with this repository](docs/using-opencode.md)
 - [Scoping a feature to the services it touches](docs/how-to-scope-a-feature.md)
+- [Configuration reference](docs/configuration-reference.md)
+- [Troubleshooting](docs/troubleshooting.md)

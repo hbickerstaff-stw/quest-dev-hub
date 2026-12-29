@@ -21,9 +21,12 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
+from shutil import which
 
 HUB = Path(__file__).resolve().parent.parent
 CATALOG = HUB / "catalog"
@@ -386,7 +389,8 @@ def repo_slug(url: str) -> str | None:
 
 def origin_slug(path: Path) -> str | None:
     try:
-        out = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=15)
+        out = subprocess.run(["git", *GIT_SAFE_ARGS, "-C", str(path), "remote", "get-url", "origin"], capture_output=True,
+                             text=True, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return repo_slug(out.stdout) if out.returncode == 0 else None
@@ -443,15 +447,32 @@ def render_opencode_config(catalog: dict, workspace: dict) -> dict:
         allows.append(path)
     rules = [{"action": "external_directory", "resource": f"{path}/*", "effect": "allow"} for path in allows]
     committed = (HUB / "opencode.jsonc").read_text(encoding="utf-8") if (HUB / "opencode.jsonc").exists() else ""
-    agents = {
-        name: {"permissions": rules}
-        for name in as_list(hub_config().get("read_only_agents"))
+    def defined(name) -> bool:
         # Only extend agents that are defined; an unknown name would create a new allow-all agent.
-        if re.search(rf'"{re.escape(str(name))}"\s*:\s*\{{', committed) or (HUB / ".opencode" / "agents" / f"{name}.md").exists()
-    }
+        # A text heuristic, not a JSONC parse: it looks for `"name": {` anywhere in the committed config.
+        return bool(re.search(rf'"{re.escape(str(name))}"\s*:\s*\{{', committed)) or (HUB / ".opencode" / "agents" / f"{name}.md").exists()
+
+    agents = {name: {"permissions": rules} for name in as_list(hub_config().get("read_only_agents")) if defined(name)}
+    if defined("setup"):
+        # The setup agent's committed rules start with a deny-all; these absolute-path rules are appended after it.
+        setup = [{"action": "shell", "resource": f"{HUB}/bin/qai {cmd}", "effect": effect} for cmd, effect in (
+            ("list", "allow"), ("list --json", "allow"),
+            ("doctor", "allow"), ("doctor --json", "allow"),
+            ("doctor --online", "allow"), ("doctor --online --json", "allow"),
+            ("sync", "allow"),
+            ("status", "allow"), ("status --json", "allow"),
+            ("status --fetch", "allow"), ("status --fetch --json", "allow"),
+            # Registering a path widens access for other agents, so the engineer confirms each one.
+            ("init *", "ask"), ("set-path *", "ask"), ("remove *", "ask"),
+        )]
+        # Merge rather than overwrite if setup is also a read-only agent.
+        agents["setup"] = {"permissions": agents.get("setup", {}).get("permissions", []) + setup}
     # Absolute paths, so a same-named script inside a service repository never runs without a prompt.
     shell = [{"action": "shell", "resource": res, "effect": "allow"} for res in (
         f"{HUB}/bin/qai list", f"{HUB}/bin/qai doctor", f"{HUB}/bin/qai scope show *",
+        # Offline, read-only forms. Exact strings: `status --fetch` and `doctor --online` use the network and keep prompting.
+        f"{HUB}/bin/qai list --json", f"{HUB}/bin/qai doctor --json",
+        f"{HUB}/bin/qai status", f"{HUB}/bin/qai status --json",
         f"python {HUB}/.agentic/bin/verify-definitions.py *", f"python3 {HUB}/.agentic/bin/verify-definitions.py *",
     )]
     config = {"$schema": "https://opencode.ai/config.json", "references": references, "permissions": rules + shell, "agents": agents}
@@ -462,6 +483,8 @@ def render_opencode_config(catalog: dict, workspace: dict) -> dict:
 
 
 def run_sync(_args=None) -> int:
+    check_hub_path(HUB)
+    print(f"hub: {HUB}")  # the resolved path the generated bin/qai rules use
     catalog = load_entries("services")
     workspace = load_workspace()
     if not WORKSPACE.exists() and LEGACY_WORKSPACE.exists():
@@ -499,10 +522,35 @@ def run_sync(_args=None) -> int:
 # init, set-path, remove, list, doctor
 # --------------------------------------------------------------------------
 
+GLOB_CHARS = "*?[]"
+
+
+def has_glob_chars(text: str) -> bool:
+    """True if `text` would act as a wildcard in a generated permission string."""
+    return any(char in str(text) for char in GLOB_CHARS)
+
+
+SHELL_META_CHARS = "'\"$`;&|<>()\\"
+
+
+def has_unsafe_path_chars(text) -> bool:
+    """True if `text` has glob characters, any whitespace (newlines included) or shell metacharacters."""
+    text = str(text)
+    return has_glob_chars(text) or any(char.isspace() or char in SHELL_META_CHARS for char in text)
+
+
+def check_hub_path(hub) -> None:
+    """The hub path is embedded in generated shell allows; glob, whitespace or shell characters would make them unsafe."""
+    if has_unsafe_path_chars(hub):
+        raise SystemExit(f"refusing to sync: the quest-dev-hub path {hub} contains characters that would make the generated "
+                         "permission rules unsafe (glob characters, whitespace or shell metacharacters); "
+                         "move or clone it to a plain path")
+
+
 def check_target(raw: str) -> Path:
     """A registered path becomes an external_directory allow for every agent, so only accept real repositories."""
-    if any(char in raw for char in "*?[]"):
-        raise SystemExit(f"path must not contain wildcard characters: {raw}")
+    if has_unsafe_path_chars(raw):
+        raise SystemExit(f"path must not contain glob characters, whitespace or shell metacharacters: {raw}")
     target = expand(raw)
     if not target.is_dir():
         raise SystemExit(f"not a directory: {target}")
@@ -678,9 +726,457 @@ def run_remove(args) -> int:
     return run_sync()
 
 
-def run_list(_args) -> int:
+# Stable codes for every problem and warning `doctor` can report. Never rename a code; add new ones.
+DOCTOR_CODES = {
+    "workspace-missing": "local/workspace.yaml does not exist",
+    "speckit-not-set": "quest-ai-speckit path not set or has no .specify/",
+    "speckit-skills-missing": "quest-ai-speckit has no .github/skills",
+    "speckit-origin-mismatch": "quest-ai-speckit origin is not listed in config/hub.yaml",
+    "service-not-in-catalog": "registered service is not in the catalog",
+    "service-no-vue-implementation": "registered as a Vue checkout but the catalog has no Vue implementation",
+    "react-not-in-catalog": "registered React checkout has no React implementation in the catalog",
+    "path-missing": "registered checkout path does not exist",
+    "origin-mismatch": "checkout origin does not match the catalog repo",
+    "catalog-invalid": "catalog entry fails validation",
+    "generated-config-missing": ".opencode/opencode.jsonc has not been generated",
+    "generated-config-stale": ".opencode/opencode.jsonc is out of date",
+    "react-workspace-path-missing": "registered React workspace path does not exist",
+    "react-workspace-origin-mismatch": "React workspace origin is not listed in config/hub.yaml",
+    "react-workspace-agents-missing": "React workspace has no AGENTS.md",
+    "python-missing": "`python` command not found",
+    "tool-missing": "required tool not found",
+    "tool-optional-missing": "optional tool not found",
+    "tool-version-failed": "`<tool> --version` failed or timed out",
+    "mcp-list-failed": "`opencode mcp list` is unavailable, failed or timed out",
+    "mcp-server-missing": "an MCP server from config/hub.yaml is not configured in OpenCode",
+    "mcp-server-needs-auth": "an MCP server from config/hub.yaml needs authentication",
+    "mcp-server-not-connected": "an MCP server from config/hub.yaml is failed, disabled or in an unknown state",
+    "mcp-output-unparsed": "a line of `opencode mcp list` output could not be parsed",
+    "gh-not-authenticated": "`gh auth status` failed",
+    "repo-access-failed": "a registered checkout cannot reach its origin",
+}
+
+# (name, required, what it is needed for). Optional tools only produce warnings when missing.
+TOOLCHAIN = (
+    ("git", True, ""),
+    ("python3", True, ""),
+    ("opencode", True, ""),
+    ("trivy", False, "security-reviewer"),
+    ("semgrep", False, "security-reviewer"),
+    ("gh", False, "/deliver and gh auth status"),
+)
+
+
+def finding(code: str, message: str, fix: str) -> dict:
+    if code not in DOCTOR_CODES:
+        raise KeyError(f"unknown doctor code: {code}")
+    return {"code": code, "message": message, "fix": fix}
+
+
+BOUNDED_TIMEOUT = object()  # returned by run_bounded() when the command timed out
+
+
+def kill_group(proc) -> None:
+    """Kill the process group of `proc` (its own session), or just `proc` where killpg is unavailable. Never raises."""
+    killpg = getattr(os, "killpg", None)
+    try:
+        if killpg:
+            killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
+def run_bounded(args, timeout, **kw):
+    """Run `args` with text output captured, in a new session with no stdin.
+
+    Returns the CompletedProcess, or BOUNDED_TIMEOUT after killing the whole process group, so a child that
+    keeps the pipes open cannot hang the caller. OSError propagates.
+    """
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True, **kw)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_group(proc)
+        try:
+            proc.communicate(timeout=2)
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            pass
+        return BOUNDED_TIMEOUT
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
+def tool_version(path: str) -> tuple[str | None, str | None]:
+    """First line of `<tool> --version` and an error text; never raises."""
+    try:
+        out = run_bounded([path, "--version"], 5)
+    except OSError as exc:
+        return None, str(exc)
+    if out is BOUNDED_TIMEOUT:
+        return None, "timed out after 5s"
+    text = (out.stdout or out.stderr or "").strip()
+    first = sanitize_line(text.splitlines()[0]) if text else None
+    return first or None, (f"exited with code {out.returncode}" if out.returncode != 0 else None)
+
+
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def sanitize_line(text: str, limit: int = 120) -> str:
+    """`text` without ANSI codes or other control characters, stripped and capped at `limit` characters."""
+    return CONTROL_RE.sub("", ANSI_RE.sub("", text)).strip()[:limit]
+
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+MCP_BOX_CHARS = "│┃┌└├┐┘◇◆─ \t"
+# One or more leading markers, bullets or box-drawing characters (e.g. "●  ✓ github connected"), then the name.
+MCP_LINE_RE = re.compile(r"^((?:[✓✔✗✘×●○•*!⚠\-\u2500-\u257f◇◆]\ufe0f?\s*)*)([A-Za-z0-9][\w.@/-]*)\s+(\S.*)$")
+# Lines that are neither servers nor unparsed: box-drawing only, a bare URL, or a count footer like "2 server(s)".
+MCP_SKIP_RES = (
+    re.compile(r"^[\u2500-\u257f◇◆\s]+$"),
+    re.compile(r"^\S+://\S+$"),
+    re.compile(r"^\d+\s+(?:mcp\s+)?servers?(?:\(s\))?\.?$", re.I),
+    re.compile(r"^mcp servers?:?$", re.I),  # a header such as "MCP Servers"
+)
+# Leading markers and box-drawing characters, removed before the skip patterns are tried a second time.
+MCP_LEAD_RE = re.compile(r"^(?:[✓✔✗✘×●○•*!⚠\-\u2500-\u257f◇◆]\ufe0f?\s*)+")
+# Checked in order; the first match wins (so "not connected" is failed, not connected).
+MCP_STATUS_RULES = (
+    ("needs-auth", re.compile(r"needs?[ -]?auth|unauthori[sz]ed|auth(?:entication)? required|not authenticated", re.I)),
+    ("disabled", re.compile(r"\bdisabled\b", re.I)),
+    ("failed", re.compile(r"\bfail|\berror\b|not connected|disconnected|timed? ?out", re.I)),
+    ("connected", re.compile(r"\bconnected\b", re.I)),
+)
+
+
+def mcp_status(text: str) -> str:
+    for status, pattern in MCP_STATUS_RULES:
+        if pattern.search(text):
+            return status
+    return "unknown"
+
+
+def parse_mcp_list(text: str) -> tuple[dict[str, str], list[str]]:
+    """Parse `opencode mcp list` output into ({name: status}, unparsed lines). Pure; never raises.
+
+    Status is one of connected, needs-auth, failed, disabled or unknown. A line with no status
+    marker and no recognisable status word (a header, say) is returned as unparsed.
+    """
+    servers, numbered = parse_mcp_list_numbered(text)
+    return servers, [line for _, line in numbered]
+
+
+def parse_mcp_list_numbered(text: str) -> tuple[dict[str, str], list[tuple[int, str]]]:
+    """Like parse_mcp_list, but unparsed lines come with their 1-based line number."""
+    servers, unparsed = {}, []
+    for number, raw in enumerate((text or "").splitlines(), start=1):
+        line = ANSI_RE.sub("", raw).strip()
+        if not line or any(pattern.match(line) for pattern in MCP_SKIP_RES):
+            continue
+        line = line.lstrip(MCP_BOX_CHARS).strip()
+        bare = MCP_LEAD_RE.sub("", line).strip()
+        if not line or not bare or any(pattern.match(bare) for pattern in MCP_SKIP_RES):
+            continue
+        match = MCP_LINE_RE.match(line)
+        if not match:
+            unparsed.append((number, line))
+            continue
+        marker, name, rest = match.groups()
+        status = mcp_status(rest)
+        if status == "unknown" and not marker:
+            unparsed.append((number, line))
+            continue
+        servers[name] = status
+    return servers, unparsed
+
+
+def opencode_mcp_list() -> tuple[str | None, str | None]:
+    """Output of `opencode mcp list` and an error text; never raises. Never runs `opencode mcp auth`."""
+    path = which("opencode")
+    if not path:
+        return None, "opencode not found"
+    try:
+        out = run_bounded([path, "mcp", "list"], 30)
+    except OSError:
+        return None, "could not be run"
+    if out is BOUNDED_TIMEOUT:
+        return None, "timed out after 30s"
+    if out.returncode != 0:
+        return None, f"exited with code {out.returncode}"
+    return (out.stdout if (out.stdout or "").strip() else out.stderr or ""), None
+
+
+def gh_auth_state() -> str:
+    """'ok', 'failed' or 'skipped' (gh not on PATH). The command's output is never returned."""
+    path = which("gh")
+    if not path:
+        return "skipped"
+    try:
+        out = run_bounded([path, "auth", "status"], 15)
+    except OSError:
+        return "failed"
+    if out is BOUNDED_TIMEOUT:
+        return "failed"
+    return "ok" if out.returncode == 0 else "failed"
+
+
+def repo_access_targets(workspace: dict) -> list[tuple[str, Path]]:
+    """(alias, path) for every registered checkout that exists on disk."""
+    targets = [(speckit_alias(), workspace.get("speckit")), (workspace_alias(), workspace.get("workspace"))]
+    targets += list(workspace["paths"].items())
+    targets += [(f"{name}-react", path) for name, path in workspace["react_paths"].items()]
+    return [(alias, Path(path)) for alias, path in targets if path and Path(path).is_dir()]
+
+
+GIT_NO_PROMPT_ENV = {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never",
+                     "GIT_OPTIONAL_LOCKS": "0"}
+GIT_BATCH_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+# Every git call: repo-local config must not make git run programs (an fsmonitor hook or a checkout's hooks).
+GIT_SAFE_ARGS = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+# Network calls also: only the https and ssh transports, and no askpass helper (an empty core.askPass disables it).
+# credential.helper is deliberately left alone: clearing it would break engineers who use HTTPS with a helper.
+GIT_NET_ARGS = ("-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
+                "-c", "core.askPass=")
+
+
+def git_user_ssh_command(env: dict) -> str | None:
+    """core.sshCommand from the global, then the system, git config. The repo-local value is never read. Never raises."""
+    for scope in ("--global", "--system"):
+        try:
+            out = run_bounded(["git", *GIT_SAFE_ARGS, "config", scope, "--get", "core.sshCommand"], 5, env=env)
+        except OSError:
+            return None
+        if out is not BOUNDED_TIMEOUT and out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    return None
+
+
+def git_env() -> dict:
+    """Environment for git calls that must never prompt for credentials or host keys; askpass helpers are removed."""
+    env = dict(os.environ, **GIT_NO_PROMPT_ENV)
+    for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
+        env.pop(name, None)
+    return env
+
+
+def git_context() -> tuple[dict, tuple]:
+    """(env, leading git arguments) for the git calls on one checkout.
+
+    GIT_SSH_COMMAND or GIT_SSH set by the engineer is kept unchanged. Otherwise a global or system core.sshCommand is
+    passed with an explicit -c, which overrides any repo-local value, or the batch-mode SSH command is set in the
+    environment (GIT_SSH_COMMAND also takes precedence over a repo-local core.sshCommand).
+    """
+    env, args = git_env(), GIT_SAFE_ARGS
+    if "GIT_SSH_COMMAND" not in os.environ and "GIT_SSH" not in os.environ:
+        configured = git_user_ssh_command(env)
+        if configured:
+            args += ("-c", f"core.sshCommand={configured}")
+        else:
+            env["GIT_SSH_COMMAND"] = GIT_BATCH_SSH
+    return env, args
+
+
+def origin_reachable(path: Path) -> str | None:
+    """None if `git ls-remote origin HEAD` succeeds, else 'timeout' or 'failed'. Output is never returned."""
+    env, safe = git_context()
+    try:
+        out = run_bounded(["git", *safe, *GIT_NET_ARGS, "ls-remote", "--exit-code", "origin", "HEAD"], 15,
+                          cwd=str(path), env=env)
+    except OSError:
+        return "failed"
+    if out is BOUNDED_TIMEOUT:
+        return "timeout"
+    return None if out.returncode == 0 else "failed"
+
+
+def git_run(path: Path, *args: str, timeout: int = 10, context=None):
+    """Run a git command in `path` without prompting. Returns the CompletedProcess, or None on timeout or OSError.
+
+    `context` is a git_context() result; pass one to reuse it across the calls on one checkout.
+    """
+    env, safe = context or git_context()
+    try:
+        out = run_bounded(["git", *safe, *args], timeout, cwd=str(path), env=env)
+    except OSError:
+        return None
+    return None if out is BOUNDED_TIMEOUT else out
+
+
+def git_fetch(path: Path, context=None) -> str:
+    """'ok', 'failed' or 'timeout' for `git fetch --quiet`. Output and remote URLs are never returned."""
+    env, safe = context or git_context()
+    try:
+        out = run_bounded(["git", *safe, *GIT_NET_ARGS, "fetch", "--quiet"], 30, cwd=str(path), env=env)
+    except OSError:
+        return "failed"
+    if out is BOUNDED_TIMEOUT:
+        return "timeout"
+    return "ok" if out.returncode == 0 else "failed"
+
+
+def checkout_status(alias: str, name: str, variant, develop_in: bool, path, fetch: bool = False) -> dict:
+    """Branch, uncommitted changes, ahead/behind and last fetch of one checkout, read with short no-prompt git calls.
+
+    Columns that could not be read are None and listed in the private '_unknown' set (not part of the JSON output).
+    """
+    row = {"alias": alias, "name": name, "variant": variant, "develop_in": bool(develop_in), "path": str(path) if path else None,
+           "exists": bool(path) and Path(path).is_dir(), "branch": None, "detached": False, "changes": None, "ahead": None,
+           "behind": None, "upstream": None, "last_fetch_seconds": None, "fetch": None, "_unknown": set()}
+    if not row["exists"]:
+        return row
+    target = Path(path)
+    unknown = row["_unknown"]
+    context = git_context()  # once per checkout, not per git call
+
+    def run(*args):
+        return git_run(target, *args, context=context)
+
+    if fetch:
+        row["fetch"] = git_fetch(target, context=context)
+    out = run("rev-parse", "--is-inside-work-tree")
+    if out is None or out.returncode != 0:
+        unknown.update(("branch", "changes", "upstream", "last_fetch"))
+        return row
+    out = run("rev-parse", "--abbrev-ref", "HEAD")
+    if out is not None and out.returncode == 0:
+        head = out.stdout.strip()
+        row["detached"] = head == "HEAD"
+        row["branch"] = None if row["detached"] else head
+    else:
+        unknown.add("branch")
+    out = run("--no-optional-locks", "status", "--porcelain")  # never takes the index lock
+    if out is not None and out.returncode == 0:
+        row["changes"] = sum(1 for line in out.stdout.splitlines() if line.strip())
+    else:
+        unknown.add("changes")
+    out = run("rev-parse", "--verify", "--quiet", "@{u}")
+    if out is None:
+        unknown.add("upstream")
+    else:
+        row["upstream"] = out.returncode == 0
+    if row["upstream"]:
+        out = run("rev-list", "--left-right", "--count", "@{u}...HEAD")
+        counts = out.stdout.split() if out is not None and out.returncode == 0 else []
+        if len(counts) == 2 and all(c.isdigit() for c in counts):
+            row["behind"], row["ahead"] = int(counts[0]), int(counts[1])
+        else:
+            unknown.add("upstream")
+    out = run("rev-parse", "--git-path", "FETCH_HEAD")
+    if out is not None and out.returncode == 0 and out.stdout.strip():
+        fetch_head = target / out.stdout.strip()  # relative to the checkout; an absolute path stays absolute
+        try:
+            row["last_fetch_seconds"] = max(0, int(time.time() - fetch_head.stat().st_mtime))
+        except OSError:
+            pass  # never fetched
+    else:
+        unknown.add("last_fetch")
+    return row
+
+
+def format_age(seconds) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def status_targets(catalog: dict, workspace: dict) -> list[tuple]:
+    """(alias, name, variant, develop_in, path) for every registered checkout, whether or not its path exists."""
+    targets = []
+    for alias, path in ((speckit_alias(), workspace.get("speckit")), (workspace_alias(), workspace.get("workspace"))):
+        if path:
+            targets.append((alias, alias, None, False, path))
+    for name, path in workspace["paths"].items():
+        service = catalog.get(name)
+        found = variants(service) if service else {}
+        if service and (not found or "default" in found):
+            targets.append((name, name, None, True, path))  # single implementation: always the one to develop in
+        else:
+            variant = primary_variant(service) if service else None
+            targets.append((name, name, variant, bool(variant) and variant == service.get("develop_in"), path))
+    for name, path in workspace["react_paths"].items():
+        service = catalog.get(name) or {}
+        targets.append((f"{name}-react", name, "react", service.get("develop_in") == "react", path))
+    return targets
+
+
+def status_cells(row: dict) -> list[str]:
+    """Human table cells for one checkout_status() row."""
+    marker = "*" if row["develop_in"] else ""
+    head = [row["alias"], (row["variant"] or "") + marker]
+    if not row["exists"]:
+        return head + [f"MISSING {row['path']}", "", "", "", ""]
+    unknown = row["_unknown"]
+    branch = "?" if "branch" in unknown else "(detached)" if row["detached"] else str(row["branch"])
+    changes = "?" if row["changes"] is None else str(row["changes"])
+    if "upstream" in unknown:
+        tracking = "?"
+    else:
+        tracking = f"{row['ahead']}/{row['behind']}" if row["upstream"] else "no upstream"
+    if "last_fetch" in unknown:
+        fetched = "?"
+    else:
+        fetched = "never" if row["last_fetch_seconds"] is None else format_age(row["last_fetch_seconds"])
+    note = {"failed": "fetch failed", "timeout": "fetch timed out"}.get(row["fetch"] or "", "")
+    return head + [branch, changes, tracking, fetched, note]
+
+
+def run_status(args) -> int:
+    as_json = bool(getattr(args, "json", False))
+    if not WORKSPACE.exists():
+        message = "local/workspace.yaml missing; run `bin/qai init`"
+        if as_json:
+            print(json.dumps({"checkouts": [], "error": "workspace-missing"}, indent=2))
+        print(message, file=sys.stderr)
+        return 1
     catalog = load_entries("services")
     workspace = load_workspace()
+    fetch = bool(getattr(args, "fetch", False))
+    rows = [checkout_status(*target, fetch=fetch) for target in status_targets(catalog, workspace)]
+    if as_json:
+        print(json.dumps({"checkouts": [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows]}, indent=2))
+        return 0
+    table = [["ALIAS", "VARIANT", "BRANCH", "CHANGES", "AHEAD/BEHIND", "LAST FETCH", "NOTE"]] + [status_cells(r) for r in rows]
+    widths = [max(len(line[i]) for line in table) for i in range(len(table[0]))]
+    for line in table:
+        print("  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip())
+    print("(* = the implementation to develop in)")
+    return 0
+
+
+def print_list_json(catalog: dict, workspace: dict) -> int:
+    def entry(path):
+        return {"path": path or None, "exists": bool(path) and Path(path).is_dir()}
+    services = []
+    for name, service in catalog.items():
+        found = variants(service)
+        if not found or "default" in found:
+            # A single-implementation service: no variant or status, and it is always the one to develop in.
+            services.append({"name": name, "kind": service.get("kind"), "variant": None, "status": None, "develop_in": True,
+                             **entry(workspace["paths"].get(name))})
+            continue
+        for variant, data in found.items():
+            path = (workspace["react_paths"] if variant == "react" else workspace["paths"]).get(name)
+            services.append({"name": name, "kind": service.get("kind"), "variant": variant, "status": data.get("status"),
+                             "develop_in": variant == service.get("develop_in"), **entry(path)})
+    print(json.dumps({
+        "speckit": {"alias": speckit_alias(), **entry(workspace.get("speckit"))},
+        "workspace": {"alias": workspace_alias(), **entry(workspace.get("workspace"))},
+        "services": services,
+    }, indent=2))
+    return 0
+
+
+def run_list(args) -> int:
+    catalog = load_entries("services")
+    workspace = load_workspace()
+    if getattr(args, "json", False):
+        return print_list_json(catalog, workspace)
     print(f"{speckit_alias()}: {workspace.get('speckit') or '(not set)'}")
     react_path = workspace.get("workspace")
     react_status = react_path if react_path and Path(react_path).is_dir() else (f"MISSING {react_path}" if react_path else "(not set; optional)")
@@ -700,59 +1196,142 @@ def run_list(_args) -> int:
     return 0
 
 
-def run_doctor(_args) -> int:
-    problems = []
+def doctor_online(workspace: dict, problem, warn, note) -> tuple[list, str, list]:
+    """Network checks for `doctor --online`: MCP servers, gh auth and origin reachability.
+
+    Reports only names, statuses and owner/repo slugs; never raw command output, remote URLs or git stderr.
+    """
+    note("connections:")
+    expected = [str(s) for s in as_list(hub_config().get("mcp_servers"))]
+    mcp = []
+    text, error = opencode_mcp_list()
+    if error:
+        problem("mcp-list-failed", f"`opencode mcp list` {error}; MCP servers not checked",
+                "check that `opencode mcp list` runs in a terminal (see docs/connecting-services.md)")
+        for name in expected:
+            note(f"  mcp {name}: not checked")
+            mcp.append({"name": name, "expected": True, "status": None})
+    else:
+        servers, unparsed = parse_mcp_list_numbered(text)
+        for name in expected:
+            status = servers.get(name, "missing")
+            note(f"  mcp {name}: {status}")
+            mcp.append({"name": name, "expected": True, "status": status})
+            if status == "missing":
+                problem("mcp-server-missing", f"mcp {name}: not configured in OpenCode",
+                        f"run `opencode mcp add {name} --global --url <url from the team>` (see docs/connecting-services.md)")
+            elif status == "needs-auth":
+                problem("mcp-server-needs-auth", f"mcp {name}: needs authentication",
+                        f"run /mcps in the OpenCode TUI and sign in to {name}")
+            elif status == "disabled":
+                problem("mcp-server-not-connected", f"mcp {name}: {status}",
+                        f"set \"enabled\": true (or remove \"enabled\": false) for {name} in your global OpenCode config "
+                        f"(~/.config/opencode/opencode.jsonc), then re-run `bin/qai doctor --online`")
+            elif status != "connected":
+                problem("mcp-server-not-connected", f"mcp {name}: {status}",
+                        f"run /mcps in the OpenCode TUI to check {name} (see docs/connecting-services.md)")
+        for name, status in servers.items():
+            if name not in expected:
+                note(f"  mcp {name}: {status} (not in config/hub.yaml)")
+                mcp.append({"name": name, "expected": False, "status": status})
+        for number, line in unparsed:
+            warn("mcp-output-unparsed", f"could not parse `opencode mcp list` line {number} ({len(line)} chars)",
+                 "report it to the quest-dev-hub maintainers with your opencode version")
+    gh_auth = gh_auth_state()
+    note(f"  gh auth: {gh_auth}" + (" (gh not found)" if gh_auth == "skipped" else ""))
+    if gh_auth == "failed":
+        warn("gh-not-authenticated", "gh: `gh auth status` failed; /deliver cannot open pull requests", "run `gh auth login`")
+    repos = []
+    for alias, path in repo_access_targets(workspace):
+        slug = origin_slug(path)
+        error = origin_reachable(path)
+        note(f"  {alias}: {'ok' if not error else 'timed out' if error == 'timeout' else 'cannot reach origin'} ({slug or 'no origin'})")
+        if error:
+            problem("repo-access-failed", f"{alias}: cannot reach origin {slug or '(no origin)'}",
+                    "check your SSH key or git credentials for that host (see docs/connecting-services.md)")
+        repos.append({"alias": alias, "slug": slug, "ok": not error, "error": error})
+    return mcp, gh_auth, repos
+
+
+def run_doctor(args) -> int:
+    as_json = bool(getattr(args, "json", False))
+    problems, warnings = [], []
+    def problem(code: str, message: str, fix: str) -> None:
+        problems.append(finding(code, message, fix))
+    def note(line: str) -> None:
+        # Informational lines are human output only; they are not problems or warnings.
+        if not as_json:
+            print(line)
     catalog = load_entries("services")
     workspace = load_workspace()
     if not WORKSPACE.exists():
-        problems.append("local/workspace.yaml missing; run `bin/qai init`")
+        problem("workspace-missing", "local/workspace.yaml missing; run `bin/qai init`", "run `bin/qai init`")
     speckit = workspace.get("speckit")
     if not speckit or not (Path(speckit) / ".specify").is_dir():
-        problems.append(f"quest-ai-speckit not set or has no .specify/: {speckit}")
+        problem("speckit-not-set", f"quest-ai-speckit not set or has no .specify/: {speckit}",
+                "run `bin/qai set-path quest-ai-speckit=<path>` with a checkout that has .specify/")
     for name, path in workspace["paths"].items():
         if name not in catalog:
-            problems.append(f"{name}: not in catalog")
+            problem("service-not-in-catalog", f"{name}: not in catalog",
+                    f"run `bin/qai remove {name}` or `bin/qai add-service {name} {path}`")
         elif variants(catalog[name]) and primary_variant(catalog[name]) is None:
-            problems.append(f"{name}: registered as a Vue checkout but the catalog has no Vue implementation; remove it and use {name}:react")
+            problem("service-no-vue-implementation",
+                    f"{name}: registered as a Vue checkout but the catalog has no Vue implementation; remove it and use {name}:react",
+                    f"run `bin/qai remove {name}` then `bin/qai set-path {name}:react={path}`")
         elif not Path(path).is_dir():
-            problems.append(f"{name}: path missing {path}")
+            problem("path-missing", f"{name}: path missing {path}",
+                    f"run `bin/qai set-path {name}=<path>` or `bin/qai remove {name}`")
         else:
             expected, actual = repo_for(catalog[name]), origin_slug(Path(path))
             if expected and actual and expected != actual:
-                problems.append(f"{name}: origin {actual} does not match catalog {expected}")
+                problem("origin-mismatch", f"{name}: origin {actual} does not match catalog {expected}",
+                        f"point {name} at a checkout of {expected} with `bin/qai set-path {name}=<path>`")
     for name, path in workspace["react_paths"].items():
         service = catalog.get(name)
         if not service or not repo_for(service, "react"):
-            problems.append(f"{name}:react: not a React implementation in the catalog")
+            problem("react-not-in-catalog", f"{name}:react: not a React implementation in the catalog",
+                    f"run `bin/qai remove {name}:react` or add a react implementation to catalog/services/{name}.yaml")
         elif not Path(path).is_dir():
-            problems.append(f"{name}:react: path missing {path}")
+            problem("path-missing", f"{name}:react: path missing {path}",
+                    f"run `bin/qai set-path {name}:react=<path>` or `bin/qai remove {name}:react`")
         else:
             expected, actual = repo_for(service, "react"), origin_slug(Path(path))
             if expected and actual and expected != actual:
-                problems.append(f"{name}:react: origin {actual} does not match catalog {expected}")
-    problems += validate_catalog(catalog)
+                problem("origin-mismatch", f"{name}:react: origin {actual} does not match catalog {expected}",
+                        f"point {name}:react at a checkout of {expected} with `bin/qai set-path {name}:react=<path>`")
+    for line in validate_catalog(catalog):
+        problem("catalog-invalid", line, "correct the catalog entry under catalog/services/")
     if not GENERATED_CONFIG.exists():
-        problems.append(".opencode/opencode.jsonc not generated; run `bin/qai sync`")
+        problem("generated-config-missing", ".opencode/opencode.jsonc not generated; run `bin/qai sync`", "run `bin/qai sync`")
     elif GENERATED_CONFIG.read_text(encoding="utf-8").split("\n", 1)[-1] != json.dumps(render_opencode_config(catalog, workspace), indent=2) + "\n":
-        problems.append(".opencode/opencode.jsonc is out of date with local/workspace.yaml, catalog/ or config/hub.yaml; run `bin/qai sync`")
+        problem("generated-config-stale",
+                ".opencode/opencode.jsonc is out of date with local/workspace.yaml, catalog/ or config/hub.yaml; run `bin/qai sync`",
+                "run `bin/qai sync`")
     if speckit and Path(speckit).is_dir():
         if not (Path(speckit) / ".github" / "skills").is_dir():
-            problems.append(f"no .github/skills in {speckit}; Spec Kit skills will not load")
+            problem("speckit-skills-missing", f"no .github/skills in {speckit}; Spec Kit skills will not load",
+                    f"pull the latest quest-ai-speckit in {speckit}, which ships .github/skills")
         expected = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
         actual = origin_slug(Path(speckit))
         if expected and actual and actual not in expected:
-            problems.append(f"quest-ai-speckit origin {actual} is not one of {', '.join(sorted(expected))} in config/hub.yaml")
+            problem("speckit-origin-mismatch",
+                    f"quest-ai-speckit origin {actual} is not one of {', '.join(sorted(expected))} in config/hub.yaml",
+                    "run `bin/qai set-path quest-ai-speckit=<path>` with a checkout of a repo listed in config/hub.yaml")
     react_workspace = workspace.get("workspace")
     if not react_workspace:
-        print(f"{workspace_alias()}: not registered (optional until you work on the React apps)")
+        note(f"{workspace_alias()}: not registered (optional until you work on the React apps)")
     elif not Path(react_workspace).is_dir():
-        problems.append(f"{workspace_alias()}: path missing {react_workspace}")
+        problem("react-workspace-path-missing", f"{workspace_alias()}: path missing {react_workspace}",
+                f"run `bin/qai set-path {workspace_alias()}=<path>` or `bin/qai remove {workspace_alias()}`")
     else:
         expected, actual = workspace_slugs(), origin_slug(Path(react_workspace))
         if expected and actual and actual not in expected:
-            problems.append(f"{workspace_alias()}: origin {actual} is not one of {', '.join(sorted(expected))} in config/hub.yaml")
+            problem("react-workspace-origin-mismatch",
+                    f"{workspace_alias()}: origin {actual} is not one of {', '.join(sorted(expected))} in config/hub.yaml",
+                    f"run `bin/qai set-path {workspace_alias()}=<path>` with a checkout of a repo listed in config/hub.yaml")
         if not (Path(react_workspace) / "AGENTS.md").is_file():
-            problems.append(f"{workspace_alias()}: no AGENTS.md in {react_workspace}")
+            problem("react-workspace-agents-missing", f"{workspace_alias()}: no AGENTS.md in {react_workspace}",
+                    f"pull the latest {workspace_alias()} in {react_workspace}")
         gitmodules = Path(react_workspace) / ".gitmodules"
         if gitmodules.is_file():
             subs = re.findall(r"^\s*path\s*=\s*(.+?)\s*$", gitmodules.read_text(encoding="utf-8", errors="replace"), re.M)
@@ -764,13 +1343,43 @@ def run_doctor(_args) -> int:
                     return True
             empty = [s for s in subs if _empty(s)]
             if empty:
-                print(f"{workspace_alias()}: submodules not initialised (fine if you don't work on them): {', '.join(empty)}")
-    from shutil import which
+                note(f"{workspace_alias()}: submodules not initialised (fine if you don't work on them): {', '.join(empty)}")
+    def warn(code: str, message: str, fix: str) -> None:
+        warnings.append(finding(code, message, fix))
+        note(f"warning: {message}")
     if not which("python"):
-        print("warning: `python` command not found; tools that call it need python3 or python-is-python3 (see docs)")
+        warn("python-missing", "`python` command not found; tools that call it need python3 or python-is-python3 (see docs)",
+             "install python-is-python3, or run `ln -s /usr/bin/python3 ~/.local/bin/python` (~/.local/bin must be on PATH)")
+    toolchain = []
+    note("toolchain:")
+    for tool, required, purpose in TOOLCHAIN:
+        path = which(tool)
+        version = None
+        if not path:
+            note(f"  {tool}: not found")
+            if required:
+                problem("tool-missing", f"{tool}: not found; required by bin/qai and the agents", f"install {tool} and make sure it is on PATH")
+            else:
+                warn("tool-optional-missing", f"{tool}: not found; needed for {purpose} (see README)", f"install {tool} (see README)")
+        else:
+            version, error = tool_version(path)
+            note(f"  {tool}: {version or '(version unknown)'}")
+            if error:
+                warn("tool-version-failed", f"{tool}: `{tool} --version` {error}", f"check that {path} runs")
+        toolchain.append({"name": tool, "required": required, "found": bool(path), "version": version})
     profile = Path.home() / ".config" / "opencode" / "activity" / "profile.md"
-    print(f"timesheet profile: {'present' if profile.exists() else 'not set up (optional; run /setup timesheets)'}")
-    for line in problems or ["no problems found"]:
+    note(f"timesheet profile: {'present' if profile.exists() else 'not set up (optional; run /setup timesheets)'}")
+    mcp = gh_auth = repo_access = None
+    if getattr(args, "online", False):
+        mcp, gh_auth, repo_access = doctor_online(workspace, problem, warn, note)
+    if as_json:
+        report = {"ok": not problems, "problems": problems, "warnings": warnings, "toolchain": toolchain,
+                  "mcp": mcp, "repo_access": repo_access, "timesheet_profile": profile.exists()}
+        if gh_auth is not None:
+            report["gh_auth"] = gh_auth
+        print(json.dumps(report, indent=2))
+        return 1 if problems else 0
+    for line in [p["message"] for p in problems] or ["no problems found"]:
         print(("problem: " if problems else "") + line)
     return 1 if problems else 0
 
@@ -1133,8 +1742,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="+")
     p.set_defaults(func=run_remove)
 
-    sub.add_parser("list", help="Show catalog services and where they are checked out.").set_defaults(func=run_list)
-    sub.add_parser("doctor", help="Check local setup.").set_defaults(func=run_doctor)
+    p = sub.add_parser("list", help="Show catalog services and where they are checked out.")
+    p.add_argument("--json", action="store_true", help="Print JSON only.")
+    p.set_defaults(func=run_list)
+    p = sub.add_parser("doctor", help="Check local setup.")
+    p.add_argument("--json", action="store_true", help="Print JSON only.")
+    p.add_argument("--online", action="store_true",
+                   help="Also check MCP servers, gh auth and that every registered checkout can reach its origin (network).")
+    p.set_defaults(func=run_doctor)
+    p = sub.add_parser("status", help="Show branch, uncommitted changes, ahead/behind and last fetch for each registered checkout.")
+    p.add_argument("--fetch", action="store_true", help="Run `git fetch --quiet` in each existing checkout first (network).")
+    p.add_argument("--json", action="store_true", help="Print JSON only.")
+    p.set_defaults(func=run_status)
 
     p = sub.add_parser("add-service", help="Seed a catalog entry for a new service, record its path and sync.")
     p.add_argument("name")

@@ -15,3 +15,5 @@ scan_defaults:
   - ~/code
 # Read-only agents that need an explicit external_directory allow for each registered repository.
 read_only_agents: [code-reviewer, security-reviewer, privacy-reviewer, ticket-investigator]
+# MCP servers the team expects in each engineer's GLOBAL OpenCode config; `bin/qai doctor --online` checks they are connected.
+mcp_servers: [github, atlassian]
