@@ -18,7 +18,8 @@ Specs live in a separate repository, `quest-ai-speckit`, which this one uses as 
    bin/qai init --scan ~/code
    ```
    Use `--scan` once per folder that holds checkouts, and `--speckit <path>` if `quest-ai-speckit` isn't found.
-3. Start OpenCode here (`opencode`) and run `/setup` for a guided version of the above, optional timesheet setup and a health check.
+3. To use the `security-reviewer` agent, install Trivy and Semgrep (see [Requirements](#requirements)).
+4. Start OpenCode here (`opencode`) and run `/setup` for a guided version of the above, optional timesheet setup and a health check.
 
 ## Requirements
 
@@ -26,10 +27,12 @@ Specs live in a separate repository, `quest-ai-speckit`, which this one uses as 
 | --- | --- | --- |
 | `git`, `python3` | Yes | `bin/qai` and the timesheet scripts (standard library only, nothing to install) |
 | [OpenCode](https://opencode.ai) | Yes | Agents, skills and commands |
-| [Trivy](https://trivy.dev) | Recommended | Secret, misconfiguration and dependency scanning by `security-reviewer` |
-| [Semgrep](https://semgrep.dev) | Recommended | Static analysis of source code by `security-reviewer` |
+| [Trivy](https://trivy.dev) | Required to use `security-reviewer` | Secret, misconfiguration and dependency scanning |
+| [Semgrep](https://semgrep.dev) | Required to use `security-reviewer` | Static analysis of source code |
 
-The scanners are optional: without them, `security-reviewer` falls back to manual review and says so. When installed, the agent asks before each scan, and results are only printed in the session.
+Install both scanners before using the `security-reviewer` agent (directly, or through `orchestration-expert`, which delegates security reviews to it). Without them it can only do a manual review, and it will report that scanners were not run. The agent asks before each scan, and results are only printed in the session.
+
+Everything else in this repository works without the scanners.
 
 ### Installing the scanners (no sudo)
 

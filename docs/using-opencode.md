@@ -54,7 +54,7 @@ When `init` finds more than one checkout of the same service (or of `quest-ai-sp
 ## Agents
 
 - `orchestration-expert` is the default. Switch with **Shift+Tab** or `/agents`; use `build` for quick single-repo edits.
-- `code-reviewer`, `security-reviewer` and `privacy-reviewer` are read-only: they can read, search, load skills, search the web and run read-only git. Web fetches ask first. `security-reviewer` may run `npm audit` and asks before running `trivy`, `semgrep`, `osv-scanner` or `composer audit`. Install Trivy and Semgrep as described in the [README](../README.md#requirements); without them it reports that scanners were not run.
+- `code-reviewer`, `security-reviewer` and `privacy-reviewer` are read-only: they can read, search, load skills, search the web and run read-only git. Web fetches ask first. `security-reviewer` may run `npm audit` and asks before running `trivy`, `semgrep`, `osv-scanner` or `composer audit`. Trivy and Semgrep are required to use `security-reviewer`; install them as described in the [README](../README.md#requirements). Without them it can only review manually and reports that scanners were not run.
 - `setup` can only run `bin/qai`, read `git config`, ask questions and write your timesheet profile.
 - `activity`, `activity-git`, `activity-jira` and `activity-confluence` are the read-only timesheet agents. They deny all edits and only use read tools.
 - A non-empty system prompt replaces OpenCode's base prompt for that agent. If an `.agentic/agents/<name>.md` file is missing, `{file:...}` becomes an empty string with no error.
