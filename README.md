@@ -6,7 +6,7 @@ It provides:
 
 - **A service catalog** (`catalog/`): what each service is, its contracts and dependencies. No local paths.
 - **Per-engineer mapping** (`bin/qai`): finds your checkouts by git remote, wherever they live, and generates your OpenCode references and permissions.
-- **Agents, skills and commands** (`.agentic/`, `.opencode/`): specialist reviewers, `/scope`, `/impact`, `/review-service`, `/setup` and `/timesheet`.
+- **Agents, skills and commands** (`.agentic/`, `.opencode/`): specialist reviewers, `/scope`, `/impact`, `/investigate`, `/post-comment`, `/review-service`, `/setup` and `/timesheet`.
 
 Specs live in a separate repository, `quest-ai-speckit`, which this one uses as a reference.
 

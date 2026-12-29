@@ -44,4 +44,6 @@ Run `python <this repository's absolute path>/.agentic/bin/verify-definitions.py
 - `/scope <change>`: identify affected services and draft `scope.yaml` in `quest-ai-speckit`.
 - `/impact <service> [focus]`: walk dependencies and contracts for a service.
 - `/review-service <service> [focus]`: run the `code-reviewer` subagent on that service's uncommitted changes.
+- `/investigate <TICKET-KEY> [focus]`: run the read-only `ticket-investigator` agent to gather cross-repo evidence and open questions for a Jira ticket. For ticket-driven work, use it before `task-analysis`; its output is evidence, not decisions, and must not be used as answers in `task-analysis`.
+- `/post-comment`: in a new session, post one engineer-supplied comment through the `jira-commenter` agent, which asks for the key and text, shows them and asks first. It is the intended route for posting investigation notes; other agents can still post comments, with a permission prompt.
 - `/review`: OpenCode's built-in review of commits, branches or PRs in the current repository.

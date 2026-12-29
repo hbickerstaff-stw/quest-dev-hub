@@ -9,4 +9,4 @@ speckit:
 scan_defaults:
   - ~/code
 # Read-only agents that need an explicit external_directory allow for each registered repository.
-read_only_agents: [code-reviewer, security-reviewer, privacy-reviewer]
+read_only_agents: [code-reviewer, security-reviewer, privacy-reviewer, ticket-investigator]

@@ -207,6 +207,69 @@
       "mode": "subagent",
       "description": "Measurement-led performance analysis and documentation without unmeasured claims.",
       "system": "{file:.agentic/agents/performance-expert.md}"
+    },
+
+    // Prompt, description and mode come from .opencode/agents/ticket-investigator.md; the rules live here so
+    // the external_directory allows that bin/qai sync generates are appended after this deny-all.
+    // No shell, no subagents, no web: built-in explore has its own broader permissions and git can print
+    // committed secrets. The comment tool is denied so a saved "Allow always" can never apply here.
+    "ticket-investigator": {
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "read", "resource": "*.env.example", "effect": "allow" },
+        { "action": "read", "resource": "*.pem", "effect": "deny" },
+        { "action": "read", "resource": "*.key", "effect": "deny" },
+        { "action": "read", "resource": "*/config/secrets/*", "effect": "deny" },
+        { "action": "read", "resource": "auth.json", "effect": "deny" },
+        { "action": "read", "resource": "*/auth.json", "effect": "deny" },
+        // Data and credential files that can hold respondent data or secrets. *.sql stays readable for migrations.
+        { "action": "read", "resource": "*.dump", "effect": "deny" },
+        { "action": "read", "resource": "*.sqlite", "effect": "deny" },
+        { "action": "read", "resource": "*.db", "effect": "deny" },
+        { "action": "read", "resource": "*.csv", "effect": "deny" },
+        { "action": "read", "resource": "*.xlsx", "effect": "deny" },
+        { "action": "read", "resource": "*.har", "effect": "deny" },
+        { "action": "read", "resource": "*.log", "effect": "deny" },
+        { "action": "read", "resource": "*.tfstate", "effect": "deny" },
+        { "action": "read", "resource": "*.tfvars", "effect": "deny" },
+        { "action": "read", "resource": "*.p12", "effect": "deny" },
+        { "action": "read", "resource": "*.pfx", "effect": "deny" },
+        { "action": "read", "resource": "*id_rsa*", "effect": "deny" },
+        { "action": "read", "resource": "*id_ed25519*", "effect": "deny" },
+        { "action": "read", "resource": "*.npmrc", "effect": "deny" },
+        { "action": "read", "resource": "*.git-credentials", "effect": "deny" },
+        { "action": "read", "resource": "*/playwright-report/*", "effect": "deny" },
+        { "action": "read", "resource": "*/test-results/*", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "question", "resource": "*", "effect": "allow" },
+        // Skills, except the interview and spec skills it must not pre-empt.
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "task-analysis", "effect": "deny" },
+        { "action": "skill", "resource": "adr", "effect": "deny" },
+        { "action": "skill", "resource": "speckit-*", "effect": "deny" },
+        { "action": "skill", "resource": "jira-worklog", "effect": "deny" },
+        { "action": "skill", "resource": "activity-sources", "effect": "deny" },
+        { "action": "skill", "resource": "change-summary", "effect": "deny" },
+        { "action": "skill", "resource": "application-context-interview", "effect": "deny" },
+        { "action": "skill", "resource": "spec-kit", "effect": "deny" },
+        { "action": "skill", "resource": "epic-analysis", "effect": "deny" },
+        { "action": "skill", "resource": "epic-reengineering-analysis", "effect": "deny" },
+        { "action": "skill", "resource": "goal-framing", "effect": "deny" },
+        { "action": "skill", "resource": "change-intake", "effect": "deny" },
+        { "action": "skill", "resource": "implementation-review", "effect": "deny" },
+        { "action": "skill", "resource": "planning-analysis", "effect": "deny" },
+        // Code Mode off: MCP tools are listed directly and only the rules below apply.
+        { "action": "execute", "resource": "*", "effect": "deny" },
+        { "action": "atlassian_jira_get_issue", "resource": "*", "effect": "allow" },
+        { "action": "atlassian_jira_search", "resource": "*", "effect": "allow" },
+        { "action": "atlassian_confluence_get_page", "resource": "*", "effect": "allow" },
+        { "action": "atlassian_confluence_search", "resource": "*", "effect": "allow" },
+        { "action": "atlassian_jira_add_comment", "resource": "*", "effect": "deny" }
+      ]
     }
   }
 }
