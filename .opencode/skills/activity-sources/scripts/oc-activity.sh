@@ -56,20 +56,23 @@ aliases = {str(hub): "quest-ai-orchestrator"}
 workspace = hub / "local" / "workspace.yaml"
 if not workspace.exists():
     sys.exit("local/workspace.yaml not found; run bin/qai init (or /setup projects)")
-in_paths = False
+# section is None outside a path block, "" inside paths:, and "-react" inside react_paths: (React checkouts).
+section = None
 for line in workspace.read_text(encoding="utf-8").splitlines():
     if not line.strip() or line.lstrip().startswith("#"):
         continue
     if line.startswith("speckit:"):
         aliases[unquote(line.split(":", 1)[1])] = "quest-ai-speckit"
-        in_paths = False
+        section = None
     elif line.startswith("paths:"):
-        in_paths = True
-    elif in_paths and line.startswith("  ") and ":" in line:
+        section = ""
+    elif line.startswith("react_paths:"):
+        section = "-react"
+    elif section is not None and line.startswith("  ") and ":" in line:
         name, path = line.strip().split(":", 1)
-        aliases[unquote(path)] = name.strip()
+        aliases[unquote(path)] = name.strip() + section
     else:
-        in_paths = False
+        section = None
 
 
 def alias_for(directory):

@@ -1,8 +1,15 @@
 # Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
 name: survey-builder-spa
-description: Vue UI for building surveys
+description: UI for building surveys (Vue in production; the React v2 app is replacing it and calls the same backends)
 kind: frontend
-repo: Stagwell-Marketing-Cloud/quest-questdiy-survey-builder-spa
+implementations:
+  vue:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-survey-builder-spa
+    status: active
+  react:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-survey-builder-spa-v2
+    status: planned
+develop_in: vue
 owner: quest
 runtime: ""
 verified: false

@@ -1,8 +1,15 @@
 # Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
 name: field-reporting-responses-spa
-description: Vue UI for viewing and managing survey responses
+description: UI for viewing and managing survey responses (Vue in production; the React v2 app is replacing it and calls the same backends)
 kind: frontend
-repo: Stagwell-Marketing-Cloud/quest-questdiy-fieldrep-responses-spa
+implementations:
+  vue:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-fieldrep-responses-spa
+    status: active
+  react:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-fieldrep-responses-spa-v2
+    status: planned
+develop_in: vue
 owner: quest
 runtime: ""
 verified: false

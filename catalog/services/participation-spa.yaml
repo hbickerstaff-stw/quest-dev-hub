@@ -1,8 +1,15 @@
 # Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
 name: participation-spa
-description: Vue UI where respondents take surveys; also embedded in survey-builder-spa as the survey preview iframe. Hybrid SPA plus reusable library package
+description: UI where respondents take surveys (Vue in production; the React v2 app is replacing it); also embedded in survey-builder-spa as the survey preview iframe. Hybrid SPA plus reusable library package
 kind: frontend
-repo: Stagwell-Marketing-Cloud/quest-questdiy-participation-spa
+implementations:
+  vue:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-participation-spa
+    status: active
+  react:
+    repo: Stagwell-Marketing-Cloud/quest-questdiy-participation-spa-v2
+    status: planned
+develop_in: vue
 owner: quest
 runtime: ""
 verified: false

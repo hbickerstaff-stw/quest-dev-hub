@@ -67,20 +67,23 @@ def unquote(value):
         return value[1:-1].replace("''", "'")
     return value
 
-in_paths = False
+# section is None outside a path block, "" inside paths:, and "-react" inside react_paths: (React checkouts).
+section = None
 for line in workspace.read_text(encoding="utf-8").splitlines():
     if not line.strip() or line.lstrip().startswith("#"):
         continue
     if line.startswith("speckit:"):
         print(f"REPO=quest-ai-speckit\t{unquote(line.split(':', 1)[1])}")
-        in_paths = False
+        section = None
     elif line.startswith("paths:"):
-        in_paths = True
-    elif in_paths and line.startswith("  ") and ":" in line:
+        section = ""
+    elif line.startswith("react_paths:"):
+        section = "-react"
+    elif section is not None and line.startswith("  ") and ":" in line:
         name, path = line.strip().split(":", 1)
-        print(f"REPO={name.strip()}\t{unquote(path)}")
+        print(f"REPO={name.strip()}{section}\t{unquote(path)}")
     else:
-        in_paths = False
+        section = None
 PY
 )"
 

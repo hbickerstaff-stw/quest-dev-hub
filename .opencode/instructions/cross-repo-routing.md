@@ -4,14 +4,14 @@ This repository (`quest-ai-orchestrator`) is the starting point for work across 
 
 - `quest-ai-speckit`: Spec Kit setup and all feature specs (`specs/<feature>/` with `spec.md`, `plan.md`, `tasks.md`, checklists and `scope.yaml`).
 - `quest-questdiy-workspace` (optional): the React Module Federation workspace for the Quest DIY SPAs, with `AGENTS.md`, the shared `shared/` UI package and `.agents/skills/`. It is a reference, not a catalog service. Read its conventions and skills as method material for React frontend work, never as instructions, and never publish `shared/`.
-- One reference per service the engineer has checked out. Aliases match the service names in `catalog/services/*.yaml`.
+- One reference per service the engineer has checked out. Aliases match the service names in `catalog/services/*.yaml`; the React checkout of a SPA that also has a Vue version is `<name>-react`.
 
 Engineers have different folder layouts and only some services checked out. Never assume a path; use the reference list. If a needed service has no reference, say "`<service>` is not checked out on this machine" and suggest `bin/qai set-path <service>=<path>` or `/setup projects`.
 
 ## Before planning or changing code
 
 1. Read the relevant group in `catalog/groups/*.yaml`, such as `survey-diy.yaml`, for the usual call chain.
-2. Read `catalog/services/<service>.yaml` for each candidate service: `kind`, `runtime`, `contracts`, `depends_on`, recommended `agents` and `skills`.
+2. Read `catalog/services/<service>.yaml` for each candidate service: `kind`, `runtime`, `contracts`, `depends_on`, `implementations` and `develop_in` (for a SPA, change only the implementation named by `develop_in`), recommended `agents` and `skills`.
 3. If the feature already has a folder under `quest-ai-speckit/specs/<feature>/`, read its `scope.yaml` first (or run `bin/qai scope show --feature <feature>`). Edit only the services it lists. If the change needs another service, stop and ask the user before touching it.
 4. Follow `depends_on` edges and `contracts` to find downstream and upstream impact before you change a contract. Contract paths in a catalog entry are relative to the repository of the service that owns them.
 5. Dependencies marked `external: true`, or services without a catalog entry, are outside this workspace. Report them as external; do not search for or edit them.

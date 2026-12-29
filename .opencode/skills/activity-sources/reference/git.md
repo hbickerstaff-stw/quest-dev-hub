@@ -6,7 +6,7 @@ Run:
 .opencode/skills/activity-sources/scripts/git-activity.sh SINCE UNTIL
 ```
 
-`SINCE` and `UNTIL` are inclusive `YYYY-MM-DD` dates. The script takes exactly these two arguments. It searches only the repositories this engineer registered with `bin/qai` (`local/workspace.yaml`: `quest-ai-speckit` plus each service path), and lists only commits authored with the email addresses in the Identity section of the engineer's profile. Nothing personal is hard-coded in the script.
+`SINCE` and `UNTIL` are inclusive `YYYY-MM-DD` dates. The script takes exactly these two arguments. It searches only the repositories this engineer registered with `bin/qai` (`local/workspace.yaml`: `quest-ai-speckit` plus each service path, including React checkouts listed under `react_paths`), and lists only commits authored with the email addresses in the Identity section of the engineer's profile. Nothing personal is hard-coded in the script.
 
 It prints a TSV with a header:
 

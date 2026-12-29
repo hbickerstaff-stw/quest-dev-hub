@@ -37,7 +37,7 @@ Run the area named in the request: `projects`, `timesheets` or `doctor`. With no
 
 1. Run `bin/qai list` to show the catalog and what is registered already.
 2. Ask which folders to scan for checkouts (suggest `~/code`; allow several). Ask where `quest-ai-speckit` is if it isn't found.
-3. Run `bin/qai init --scan <dir> [--scan <dir>] [--speckit <path>] [--workspace <path>]`. `--workspace` is optional: only for engineers who also work on the React apps in `quest-questdiy-workspace`. The scan matches repositories by `git remote` against each catalog entry's `repo:`, so folder names don't matter.
+3. Run `bin/qai init --scan <dir> [--scan <dir>] [--speckit <path>] [--workspace <path>]`. `--workspace` is optional: only for engineers who also work on the React apps in `quest-questdiy-workspace`. The scan matches repositories by `git remote` against each catalog entry's `repo:` (or `implementations:` repos), so folder names don't matter.
 4. If it reports duplicates ("keeping X, also found Y"), ask which checkout to use and apply it with `bin/qai set-path <service>=<path>`.
 5. Ask whether the engineer works on every registered service. Unregister the ones they don't with `bin/qai remove <service>`.
 6. For a repository that is not in the catalog, explain `bin/qai add-service <name> <path> --group <group>` and ask the engineer to run it themselves: it changes committed catalog files, which need review and a commit.

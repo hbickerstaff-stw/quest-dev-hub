@@ -261,6 +261,79 @@ def workspace_slugs() -> set[str]:
     return {str(s).lower() for s in as_list((hub_config().get("workspace") or {}).get("repos"))}
 
 
+VARIANTS = ("vue", "react")
+STATUSES = ("planned", "active", "decommissioning", "decommissioned")
+
+
+def variants(service: dict) -> dict:
+    """Implementations of a service as {variant: {repo, status}}. An entry with only `repo:` has one, keyed 'default'."""
+    implementations = service.get("implementations")
+    if isinstance(implementations, dict) and implementations:
+        return {str(k): (v if isinstance(v, dict) else {}) for k, v in implementations.items()}
+    return {"default": {"repo": service["repo"]}} if service.get("repo") else {}
+
+
+def primary_variant(service: dict):
+    found = variants(service)
+    return "vue" if "vue" in found else next((k for k in found if k != "react"), None)
+
+
+def repo_for(service: dict, variant: str = "primary") -> str:
+    """Lower-case owner/repo of the primary (Vue or only) implementation, or of the React one."""
+    key = "react" if variant == "react" else primary_variant(service)
+    return str((variants(service).get(key) or {}).get("repo") or "").lower()
+
+
+def impl_note(service: dict, variant: str) -> str:
+    found = variants(service)
+    if not found or "default" in found:
+        return ""
+    key = "react" if variant == "react" else primary_variant(service)
+    if key not in found:
+        return ""
+    return f". Implementation: {key} ({(found.get(key) or {}).get('status', '?')}); develop in: {service.get('develop_in', '?')}"
+
+
+def validate_catalog(catalog: dict) -> list:
+    problems, seen = [], {}
+    for name, service in catalog.items():
+        if "react" in variants(service) and f"{name}-react" in catalog:
+            problems.append(f"{name}: the catalog entry '{name}-react' collides with the reference alias of its React checkout")
+        if "implementations" not in service:
+            if service.get("develop_in"):
+                problems.append(f"{name}: develop_in needs implementations:")
+            if service.get("repo"):
+                seen.setdefault(str(service["repo"]).lower(), []).append(name)
+            continue
+        implementations = service.get("implementations")
+        if service.get("repo"):
+            problems.append(f"{name}: use either repo: or implementations:, not both")
+        if not isinstance(implementations, dict) or not implementations:
+            problems.append(f"{name}: implementations must map vue and/or react to a repo and status")
+            continue
+        for variant, data in implementations.items():
+            if not isinstance(data, dict):
+                problems.append(f"{name}: implementation '{variant}' must map repo and status")
+                data = {}
+            if variant not in VARIANTS:
+                problems.append(f"{name}: unknown implementation '{variant}' (use {', '.join(VARIANTS)})")
+            if not data.get("repo"):
+                problems.append(f"{name}: implementation '{variant}' has no repo")
+            else:
+                seen.setdefault(str(data["repo"]).lower(), []).append(f"{name}:{variant}")
+            if data.get("status") not in STATUSES:
+                problems.append(f"{name}: implementation '{variant}' status must be one of {', '.join(STATUSES)}")
+        develop = service.get("develop_in")
+        if not isinstance(develop, str) or develop not in implementations:
+            problems.append(f"{name}: develop_in '{develop}' is not one of {', '.join(implementations)}")
+        elif isinstance(implementations[develop], dict) and implementations[develop].get("status") == "decommissioned":
+            problems.append(f"{name}: develop_in '{develop}' is decommissioned")
+    for repo, owners in seen.items():
+        if len(owners) > 1:
+            problems.append(f"repo {repo} is listed more than once: {', '.join(owners)}")
+    return problems
+
+
 def load_entries(kind: str) -> dict[str, dict]:
     entries = {}
     for path in sorted((CATALOG / kind).glob("*.yaml")):
@@ -283,6 +356,7 @@ def load_workspace() -> dict:
         "speckit": data.get("speckit"),
         "workspace": data.get("workspace"),
         "paths": {str(k): str(v) for k, v in (data.get("paths") or {}).items()},
+        "react_paths": {str(k): str(v) for k, v in (data.get("react_paths") or {}).items()},
     }
 
 
@@ -293,6 +367,8 @@ def save_workspace(workspace: dict) -> None:
     if workspace.get("workspace"):
         data["workspace"] = workspace["workspace"]
     data["paths"] = dict(sorted(workspace["paths"].items()))
+    if workspace.get("react_paths"):
+        data["react_paths"] = dict(sorted(workspace["react_paths"].items()))
     write_yaml(WORKSPACE, data, "Machine-local checkout paths for this engineer. Not committed. Managed by bin/qai.")
 
 
@@ -356,7 +432,14 @@ def render_opencode_config(catalog: dict, workspace: dict) -> dict:
         if not service or not Path(path).is_dir():
             continue
         description = str(service.get("description") or name).rstrip(".")
-        references[name] = {"path": path, "description": f"{description}. Catalog: catalog/services/{name}.yaml"}
+        references[name] = {"path": path, "description": f"{description}. Catalog: catalog/services/{name}.yaml{impl_note(service, 'primary')}"}
+        allows.append(path)
+    for name, path in sorted(workspace.get("react_paths", {}).items()):
+        service = catalog.get(name)
+        if not service or not Path(path).is_dir():
+            continue
+        description = str(service.get("description") or name).rstrip(".")
+        references[f"{name}-react"] = {"path": path, "description": f"{description} (React implementation). Catalog: catalog/services/{name}.yaml{impl_note(service, 'react')}"}
         allows.append(path)
     rules = [{"action": "external_directory", "resource": f"{path}/*", "effect": "allow"} for path in allows]
     committed = (HUB / "opencode.jsonc").read_text(encoding="utf-8") if (HUB / "opencode.jsonc").exists() else ""
@@ -397,12 +480,14 @@ def run_sync(_args=None) -> int:
     GENERATED_CODE_WORKSPACE.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {GENERATED_CONFIG.relative_to(HUB)} ({len(config['references'])} references)")
     print(f"wrote {GENERATED_CODE_WORKSPACE.relative_to(HUB)}")
-    missing = [n for n, p in workspace["paths"].items() if not Path(p).is_dir()]
-    for name in missing:
-        print(f"warning: path for '{name}' does not exist: {workspace['paths'][name]}")
-    unknown = [n for n in workspace["paths"] if n not in catalog]
-    for name in unknown:
-        print(f"warning: '{name}' is in local/workspace.yaml but not in the catalog")
+    for label, store in (("", workspace["paths"]), (":react", workspace["react_paths"])):
+        for name, path in store.items():
+            if not Path(path).is_dir():
+                print(f"warning: path for '{name}{label}' does not exist: {path}")
+            if name not in catalog:
+                print(f"warning: '{name}{label}' is in local/workspace.yaml but not in the catalog")
+    for problem in validate_catalog(catalog):
+        print(f"warning: catalog: {problem}")
     if not workspace.get("speckit"):
         print("warning: quest-ai-speckit path not set; run `bin/qai init --speckit <path>`")
     if workspace.get("workspace") and not Path(workspace["workspace"]).is_dir():
@@ -445,7 +530,12 @@ def check_workspace(target: Path, force: bool = False) -> None:
 
 def run_init(args) -> int:
     catalog = load_entries("services")
-    by_slug = {str(s.get("repo", "")).lower(): n for n, s in catalog.items() if s.get("repo")}
+    by_slug = {}
+    for n, s in catalog.items():
+        for variant in ("primary", "react"):
+            repo = repo_for(s, variant)
+            if repo:
+                by_slug[repo] = (n, variant)
     speckit_slugs = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
     workspace_repo_slugs = workspace_slugs()
     only = {s.strip() for s in (args.only or "").split(",") if s.strip()}
@@ -488,20 +578,23 @@ def run_init(args) -> int:
                     claimed["__workspace__"] = current
                     if current != str(repo):
                         print(f"{workspace_alias()}: keeping {current} (also found {repo}; use set-path to switch)")
-            name = by_slug.get(slug)
-            if not name or (only and name not in only):
+            hit = by_slug.get(slug)
+            if not hit or (only and hit[0] not in only):
                 continue
-            current = workspace["paths"].get(name)
-            if name in claimed:
-                if claimed[name] != str(repo):
-                    print(f"{name}: keeping {claimed[name]} (also found {repo}; use set-path to switch)")
+            name, variant = hit
+            store = workspace["react_paths"] if variant == "react" else workspace["paths"]
+            label = f"{name}:react" if variant == "react" else name
+            current = store.get(name)
+            if label in claimed:
+                if claimed[label] != str(repo):
+                    print(f"{label}: keeping {claimed[label]} (also found {repo}; use set-path to switch)")
                 continue
             if current and current != str(repo) and Path(current).is_dir() and not args.force:
-                print(f"{name}: keeping {current} (also found {repo}; use set-path to switch)")
-                claimed[name] = current
+                print(f"{label}: keeping {current} (also found {repo}; use set-path to switch)")
+                claimed[label] = current
                 continue
-            workspace["paths"][name] = claimed[name] = str(repo)
-            print(f"{name}: {repo}")
+            store[name] = claimed[label] = str(repo)
+            print(f"{label}: {repo}")
     if args.speckit:
         target = check_target(args.speckit)
         check_speckit(target, args.force)
@@ -510,7 +603,14 @@ def run_init(args) -> int:
         target = check_target(args.workspace)
         check_workspace(target, args.force)
         workspace["workspace"] = str(target)
-    not_found = sorted(set(catalog) - set(workspace["paths"]) - (set() if not only else set(catalog) - only))
+    def registered(service_name, variant):
+        return service_name in (workspace["react_paths"] if variant == "react" else workspace["paths"])
+    not_found = sorted(
+        service_name if variant != "react" else f"{service_name}:react"
+        for service_name, service in catalog.items() if not only or service_name in only
+        for variant, data in (variants(service) or {"default": {}}).items()
+        if data.get("status") != "decommissioned" and not registered(service_name, variant)
+    )
     if not_found:
         print("not checked out on this machine (fine if you don't work on them): " + ", ".join(not_found))
     if not workspace.get("workspace"):
@@ -527,7 +627,12 @@ def run_set_path(args) -> int:
         name, sep, raw = pair.partition("=")
         if not sep:
             raise SystemExit(f"expected NAME=PATH, got: {pair}")
+        name, _, variant = name.partition(":")
+        if variant not in ("", "react"):
+            raise SystemExit(f"unknown variant '{variant}' in {pair}; use NAME=PATH or NAME:react=PATH")
         check_name(name, "name")
+        if variant and name in (speckit_alias(), workspace_alias()):
+            raise SystemExit(f"{name} has no React variant; use {name}=PATH")
         target = check_target(raw)
         if name == speckit_alias():
             check_speckit(target, args.force)
@@ -538,11 +643,15 @@ def run_set_path(args) -> int:
         elif name not in catalog:
             raise SystemExit(f"'{name}' is not in the catalog; use `bin/qai add-service {name} {raw}`")
         else:
-            expected, actual = str(catalog[name].get("repo", "")).lower(), origin_slug(target)
+            expected, actual = repo_for(catalog[name], variant or "primary"), origin_slug(target)
+            if variant == "react" and not expected:
+                raise SystemExit(f"'{name}' has no React implementation in the catalog")
+            if variant != "react" and variants(catalog[name]) and primary_variant(catalog[name]) is None:
+                raise SystemExit(f"'{name}' has no Vue implementation; use {name}:react=PATH")
             if expected and actual != expected and not args.force:
                 raise SystemExit(f"{target} has origin {actual or '(none)'}, catalog expects {expected}; pass --force if this is intended")
-            workspace["paths"][name] = str(target)
-        print(f"{name}: {target}")
+            (workspace["react_paths"] if variant == "react" else workspace["paths"])[name] = str(target)
+        print(f"{name}{':react' if variant else ''}: {target}")
     save_workspace(workspace)
     return run_sync()
 
@@ -557,7 +666,11 @@ def run_remove(args) -> int:
             else:
                 print(f"{name}: not registered")
             continue
-        if workspace["paths"].pop(name, None) is None:
+        base, _, variant = name.partition(":")
+        if variant not in ("", "react"):
+            raise SystemExit(f"unknown variant '{variant}' in {name}; use NAME or NAME:react")
+        store = workspace["react_paths"] if variant == "react" else workspace["paths"]
+        if store.pop(base, None) is None:
             print(f"{name}: not registered")
         else:
             print(f"{name}: removed from local/workspace.yaml (catalog entry kept)")
@@ -572,10 +685,18 @@ def run_list(_args) -> int:
     react_path = workspace.get("workspace")
     react_status = react_path if react_path and Path(react_path).is_dir() else (f"MISSING {react_path}" if react_path else "(not set; optional)")
     print(f"{workspace_alias()}: {react_status}")
+    def where(path):
+        return path if path and Path(path).is_dir() else (f"MISSING {path}" if path else "(not checked out)")
     for name, service in catalog.items():
-        path = workspace["paths"].get(name)
-        status = path if path and Path(path).is_dir() else (f"MISSING {path}" if path else "(not checked out)")
-        print(f"{name:32} {service.get('kind', '?'):9} {status}")
+        found = variants(service)
+        if not found or "default" in found:
+            print(f"{name:32} {service.get('kind', '?'):9} {where(workspace['paths'].get(name))}")
+            continue
+        for variant, data in found.items():
+            path = (workspace["react_paths"] if variant == "react" else workspace["paths"]).get(name)
+            marker = "*" if variant == service.get("develop_in") else " "
+            print(f"{name:32} {service.get('kind', '?'):9} {variant:6}{marker} {str(data.get('status', '?')):15} {where(path)}")
+    print("(* = the implementation to develop in)")
     return 0
 
 
@@ -591,12 +712,25 @@ def run_doctor(_args) -> int:
     for name, path in workspace["paths"].items():
         if name not in catalog:
             problems.append(f"{name}: not in catalog")
+        elif variants(catalog[name]) and primary_variant(catalog[name]) is None:
+            problems.append(f"{name}: registered as a Vue checkout but the catalog has no Vue implementation; remove it and use {name}:react")
         elif not Path(path).is_dir():
             problems.append(f"{name}: path missing {path}")
         else:
-            expected, actual = str(catalog[name].get("repo", "")).lower(), origin_slug(Path(path))
+            expected, actual = repo_for(catalog[name]), origin_slug(Path(path))
             if expected and actual and expected != actual:
                 problems.append(f"{name}: origin {actual} does not match catalog {expected}")
+    for name, path in workspace["react_paths"].items():
+        service = catalog.get(name)
+        if not service or not repo_for(service, "react"):
+            problems.append(f"{name}:react: not a React implementation in the catalog")
+        elif not Path(path).is_dir():
+            problems.append(f"{name}:react: path missing {path}")
+        else:
+            expected, actual = repo_for(service, "react"), origin_slug(Path(path))
+            if expected and actual and expected != actual:
+                problems.append(f"{name}:react: origin {actual} does not match catalog {expected}")
+    problems += validate_catalog(catalog)
     if not GENERATED_CONFIG.exists():
         problems.append(".opencode/opencode.jsonc not generated; run `bin/qai sync`")
     elif GENERATED_CONFIG.read_text(encoding="utf-8").split("\n", 1)[-1] != json.dumps(render_opencode_config(catalog, workspace), indent=2) + "\n":
@@ -723,7 +857,11 @@ def run_add_service(args) -> int:
     destination = CATALOG / "services" / f"{args.name}.yaml"
     if destination.exists() and not args.force:
         print(f"{args.name}: catalog entry exists, kept (use --force to regenerate)")
+        if args.react:
+            print("note: --react only applies to a new entry; edit implementations in the catalog entry by hand")
     else:
+        if destination.exists() and "implementations" in (read_yaml(destination) or {}):
+            raise SystemExit(f"{args.name}: --force would replace implementations and develop_in; edit the catalog entry by hand")
         detected, skills, agents = detect(target)
         kind = "backend" if (target / "composer.json").exists() else "frontend" if (target / "package.json").exists() else "unknown"
         entry = {
@@ -733,6 +871,10 @@ def run_add_service(args) -> int:
             "contracts": find_contracts(target),
             "depends_on": find_candidate_dependencies(target, args.name, sorted(set(catalog) | {args.name})),
         }
+        if args.react:
+            # A SPA that only has a React implementation: no Vue counterpart.
+            entry["implementations"] = {"react": {"repo": entry.pop("repo"), "status": "active"}}
+            entry["develop_in"] = "react"
         write_yaml(destination, entry, "Seeded by `bin/qai add-service`. Fields marked verified: false are drafts; review and correct them.")
         print(f"{args.name}: wrote {destination.relative_to(HUB)}")
     if args.group:
@@ -772,7 +914,10 @@ def run_add_service(args) -> int:
             group_path.write_text(new_text, encoding="utf-8")
             print(f"{args.name}: added to group {args.group}")
     workspace = load_workspace()
-    workspace["paths"][args.name] = str(target)
+    saved = read_yaml(destination)
+    origin, react_repo = origin_slug(target), repo_for(saved, "react")
+    react = bool(react_repo) and (origin == react_repo or (primary_variant(saved) is None and bool(variants(saved))))
+    (workspace["react_paths"] if react else workspace["paths"])[args.name] = str(target)
     save_workspace(workspace)
     print(f"{args.name}: recorded {target} in {WORKSPACE.relative_to(HUB)}")
     print("next: review the drafted description and depends_on edges, then commit the catalog change")
@@ -809,7 +954,15 @@ def load_scope(feature: str) -> dict:
 
 
 def resolve(scope: dict) -> dict:
-    catalog, groups, paths = load_entries("services"), load_entries("groups"), load_workspace()["paths"]
+    catalog, groups, local = load_entries("services"), load_entries("groups"), load_workspace()
+    # The path of a service is the checkout of the implementation it should be developed in.
+    paths = dict(local["paths"])
+    for service_name, service in catalog.items():
+        if service.get("develop_in") == "react":
+            if service_name in local["react_paths"]:
+                paths[service_name] = local["react_paths"][service_name]
+            else:
+                paths.pop(service_name, None)
     warnings, names = [], [e["name"] for e in scope["services"]]
     group_name = scope.get("group")
     group = groups.get(group_name) if group_name else None
@@ -824,12 +977,27 @@ def resolve(scope: dict) -> dict:
         for agent in as_list(service.get("agents")):
             agents.setdefault(agent, set()).add(name)
         for skill in as_list(service.get("skills")):
+            # The catalog skills describe the Vue app; a React target needs the react skill instead.
+            if skill == "vue" and service.get("develop_in") == "react":
+                skill = "react"
             skills.setdefault(skill, set()).add(name)
+        develop = service.get("develop_in")
+        suffix = ":react" if develop == "react" else ""
+        develop_status = (variants(service).get(develop) or {}).get("status")
+        if develop_status == "decommissioned":
+            warnings.append(f"'{name}': develop_in '{develop}' is decommissioned; change develop_in in the catalog first")
+        elif develop_status == "planned":
+            warnings.append(f"'{name}': develop_in '{develop}' is still planned, not ready to develop in")
         if name not in paths:
-            warnings.append(f"'{name}' is not checked out on this machine; run `bin/qai set-path {name}=<path>`")
+            warnings.append(f"'{name}{suffix}' is not checked out on this machine; run `bin/qai set-path {name}{suffix}=<path>`")
         elif not Path(paths[name]).is_dir():
-            warnings.append(f"local path for '{name}' does not exist: {paths[name]}")
+            warnings.append(f"local path for '{name}{suffix}' does not exist: {paths[name]}")
     in_scope, internal, impacted = set(names), [], {}
+    for name in names:
+        service = catalog.get(name) or {}
+        for variant, data in variants(service).items():
+            if variant not in ("default", service.get("develop_in")) and data.get("status") in ("active", "decommissioning"):
+                impacted.setdefault(f"{name} ({variant})", []).append(f"other implementation of {name}, still {data.get('status')}; check whether the change must be made there too")
     for name, service in catalog.items():
         for dep in as_list(service.get("depends_on")):
             target = dep.get("service") if isinstance(dep, dict) else dep
@@ -858,7 +1026,9 @@ def resolve(scope: dict) -> dict:
 def render_report(r: dict) -> str:
     lines = [f"feature: {r['feature']}"] + ([f"group: {r['group']}"] if r["group"] else []) + ["services in scope:"]
     for e in r["services"]:
-        lines.append(f"  - {e['name']} [{e.get('role', 'change')}] {r['catalog'].get(e['name'], {}).get('kind', '?')} {r['paths'].get(e['name'], '(not checked out)')}")
+        service = r["catalog"].get(e["name"], {})
+        develop = f" develop-in={service['develop_in']}" if service.get("develop_in") else ""
+        lines.append(f"  - {e['name']} [{e.get('role', 'change')}] {service.get('kind', '?')}{develop} {r['paths'].get(e['name'], '(not checked out)')}")
     if r["internal"]:
         lines.append("integrations between in-scope services:")
         lines += [f"  - {x['from']} -> {x['to']} via {x['via']}{'' if x['verified'] else ' (unverified)'}" for x in r["internal"]]
@@ -972,6 +1142,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--group", help="Catalog group to add it to.")
     p.add_argument("--description", help="One-line description.")
     p.add_argument("--force", action="store_true", help="Regenerate an existing catalog entry.")
+    p.add_argument("--react", action="store_true", help="Seed a SPA that only has a React implementation (implementations.react, develop_in: react).")
     p.set_defaults(func=run_add_service)
 
     scope = sub.add_parser("scope", help="Scope a feature to the services it touches.").add_subparsers(dest="scope_command", required=True)

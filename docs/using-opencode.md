@@ -29,13 +29,13 @@ Standard-library Python, no install needed.
 
 | Command | Purpose |
 | --- | --- |
-| `bin/qai init --scan DIR [--scan DIR] [--speckit PATH] [--workspace PATH] [--only a,b]` | Find checkouts by matching `git remote get-url origin` against each catalog `repo:` (and `quest-ai-speckit` and `quest-questdiy-workspace` against `config/hub.yaml`), record them and sync. Nested repositories are found too |
-| `bin/qai set-path NAME=PATH` | Register one service, `quest-ai-speckit` or `quest-questdiy-workspace` explicitly |
-| `bin/qai remove NAME` | Unregister a service you don't work on, or `quest-questdiy-workspace` |
+| `bin/qai init --scan DIR [--scan DIR] [--speckit PATH] [--workspace PATH] [--only a,b]` | Find checkouts by matching `git remote get-url origin` against each catalog `repo:` or `implementations:` repo, so Vue and React checkouts are registered separately (and `quest-ai-speckit` and `quest-questdiy-workspace` against `config/hub.yaml`), record them and sync. Nested repositories are found too |
+| `bin/qai set-path NAME=PATH` or `NAME:react=PATH` | Register one service (the Vue or only checkout, or with `:react` the React checkout of a SPA), `quest-ai-speckit` or `quest-questdiy-workspace` explicitly |
+| `bin/qai remove NAME` or `NAME:react` | Unregister a service's Vue (or only) checkout, with `:react` its React checkout, or `quest-questdiy-workspace` |
 | `bin/qai list` | Catalog services and where they are checked out |
 | `bin/qai doctor` | Check paths, remotes, generated config and timesheet profile |
 | `bin/qai sync` | Regenerate the local config files |
-| `bin/qai add-service NAME PATH [--group G] [--description TEXT]` | Draft a catalog entry for a new service, register it and sync |
+| `bin/qai add-service NAME PATH [--group G] [--description TEXT] [--react]` | Draft a catalog entry for a new service, register it and sync. `--react` is for a SPA that only has a React implementation |
 | `bin/qai scope init/show/generate --feature F` | Feature scoping; see [the scoping guide](how-to-scope-a-feature.md) |
 
 ### The React workspace reference
@@ -44,7 +44,8 @@ Standard-library Python, no install needed.
 
 - Clone it with `git clone --recurse-submodules`, or run `git submodule update --init --recursive`, then `bin/qai init --scan <dir>` (or `--workspace <path>`, or `bin/qai set-path quest-questdiy-workspace=<path>`).
 - `bin/qai doctor` checks its origin and `AGENTS.md`, and notes submodules that are not initialised. That is fine if you don't work on them.
-- The submodules are separate repositories and are not catalog services yet. Add them with `bin/qai add-service` when the React apps are ready to work on. `init` does not register a submodule as a service unless its git origin matches a catalog `repo:`.
+- The submodules are separate repositories. A SPA that has a Vue version too is one catalog entry with `implementations: vue` and `react` and a `develop_in` field (see [the scoping guide](how-to-scope-a-feature.md)). `init --scan` registers a submodule as the React checkout when its git origin matches that entry's React repo; `bin/qai list` shows each implementation, its status and which one is developed in. Today `survey-builder-spa`, `participation-spa` and `field-reporting-responses-spa` list a React repo with status `planned` and `develop_in: vue`. SPAs that exist only in React (for example `main` or `admin-console`) are not in the catalog yet: add them with `bin/qai add-service <name> <path> --react`.
+- The React repo slugs are taken from the workspace `.gitmodules`. `set-path` and `bin/qai doctor` check a registered checkout's git origin against the catalog, so a submodule whose remote points at the wrong repository is reported. A SPA's React checkout has the reference alias `<name>-react`; the Vue (or only) checkout keeps `<name>`.
 - `bin/qai remove quest-questdiy-workspace` unregisters it.
 
 When `init` finds more than one checkout of the same service (or of `quest-ai-speckit` or the workspace), it keeps the one already registered, unless that path no longer exists, and tells you about the other. Use `set-path` to choose. Remotes are matched on the trailing `owner/repo`, so SSH host aliases such as `git@github-work:Org/repo.git` work.
